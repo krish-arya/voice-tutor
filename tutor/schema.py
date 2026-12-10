@@ -43,6 +43,21 @@ class TutorTurn:
     level_estimate: float | None = None
     review_result: str | None = None  # warm-up turns only: "fixed" | "not_yet"
 
+    @staticmethod
+    def parse_correction(c) -> Correction | None:
+        if not isinstance(c, dict):
+            return None
+        orig, fixed = _s(c.get("original")), _s(c.get("corrected"))
+        if not (orig and fixed) or _norm(orig) == _norm(fixed):
+            return None
+        return Correction(
+            original=orig,
+            corrected=fixed,
+            explanation_hi=_s(c.get("explanation_hi")),
+            kind="vocabulary" if _s(c.get("kind")).lower().startswith("vocab") else "grammar",
+            severity="major" if _s(c.get("severity")).lower() == "major" else "minor",
+        )
+
     @classmethod
     def from_dict(cls, d: dict) -> "TutorTurn":
         reply = _s(d.get("reply"))
@@ -56,18 +71,7 @@ class TutorTurn:
         if lang not in LANGS:
             lang = "english"
 
-        corr = None
-        c = d.get("correction")
-        if isinstance(c, dict):
-            orig, fixed = _s(c.get("original")), _s(c.get("corrected"))
-            if orig and fixed and _norm(orig) != _norm(fixed):
-                corr = Correction(
-                    original=orig,
-                    corrected=fixed,
-                    explanation_hi=_s(c.get("explanation_hi")),
-                    kind="vocabulary" if _s(c.get("kind")).lower().startswith("vocab") else "grammar",
-                    severity="major" if _s(c.get("severity")).lower() == "major" else "minor",
-                )
+        corr = cls.parse_correction(d.get("correction"))
 
         facts = {}
         if isinstance(d.get("learner_facts"), dict):

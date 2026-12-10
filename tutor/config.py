@@ -51,22 +51,29 @@ class Settings:
     llm_fallback_model: str = field(default_factory=lambda: _env("LLM_FALLBACK_MODEL") or _provider_default(2))
     # reasoning models think before answering; keep it minimal for a voice turn. empty = per-model default
     llm_reasoning_effort: str = field(default_factory=lambda: _env("LLM_REASONING_EFFORT"))
+    # openai only, live turns only: "priority" processing measured ~0.7 s vs ~0.9 s first token. "" = standard
+    llm_service_tier: str = field(default_factory=lambda: _env("LLM_SERVICE_TIER", "priority"))
 
     # STT
     deepgram_stt_model: str = field(default_factory=lambda: _env("DEEPGRAM_STT_MODEL", "nova-3"))
     deepgram_stt_language: str = field(default_factory=lambda: _env("DEEPGRAM_STT_LANGUAGE", "multi"))
     whisper_model: str = field(default_factory=lambda: _env("WHISPER_MODEL", "whisper-large-v3-turbo"))
 
-    # TTS
-    tts_english_provider: str = field(default_factory=lambda: _env("TTS_ENGLISH_PROVIDER", "edge").lower())
-    tts_voice_en: str = field(default_factory=lambda: _env("TTS_VOICE_EN", "en-IN-NeerjaNeural"))
-    tts_voice_hi: str = field(default_factory=lambda: _env("TTS_VOICE_HI", "hi-IN-SwaraNeural"))
+    # TTS: English via deepgram aura (fastest), Hindi via openai (aura has no Hindi); edge is the fallback
+    tts_english_provider: str = field(default_factory=lambda: _env("TTS_ENGLISH_PROVIDER", "deepgram").lower())
+    tts_hindi_provider: str = field(default_factory=lambda: _env("TTS_HINDI_PROVIDER", "openai").lower())
     deepgram_tts_model: str = field(default_factory=lambda: _env("DEEPGRAM_TTS_MODEL", "aura-2-thalia-en"))
+    openai_tts_model: str = field(default_factory=lambda: _env("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"))
+    openai_tts_voice: str = field(default_factory=lambda: _env("OPENAI_TTS_VOICE", "coral"))
+    tts_voice_en: str = field(default_factory=lambda: _env("TTS_VOICE_EN", "en-IN-NeerjaNeural"))   # edge fallback
+    tts_voice_hi: str = field(default_factory=lambda: _env("TTS_VOICE_HI", "hi-IN-SwaraNeural"))    # edge fallback
 
     # timeouts (seconds)
     stt_timeout: float = field(default_factory=lambda: _float("STT_TIMEOUT", 15))
     llm_timeout: float = field(default_factory=lambda: _float("LLM_TIMEOUT", 20))
-    tts_timeout: float = field(default_factory=lambda: _float("TTS_TIMEOUT", 6))  # one sentence takes ~1-1.5s; fail over fast
+    # live turn: no first token after this long -> try the next LLM route (normal is ~0.8-1.5 s)
+    llm_first_token_timeout: float = field(default_factory=lambda: _float("LLM_FIRST_TOKEN_TIMEOUT", 4.5))
+    tts_timeout: float = field(default_factory=lambda: _float("TTS_TIMEOUT", 5))  # per chunk (first byte is ~0.5-1.5 s)
 
     # pronunciation spotlight: words deepgram heard with less confidence than this get flagged
     pron_flag_below: float = field(default_factory=lambda: _float("PRON_FLAG_BELOW", 0.70))

@@ -1,14 +1,23 @@
-"""FastAPI entrypoint: serves the web client and one websocket per learner session."""
+"""FastAPI entrypoint: serves the web client and one websocket per learner session.
+
+Websocket protocol (see README section 3):
+  client -> server  JSON: start, listen_start / listen_pause / listen_resume / listen_end, text,
+                          interrupt, change_topic, end, say_word, ping
+                    binary: microphone audio, 16 kHz mono s16le, 20 ms frames (between listen_start and listen_end)
+  server -> client  JSON: events (transcript, caption, segment, tutor, correction, metrics, ...)
+                    binary: tutor audio, 8-byte header + PCM s16le 24 kHz (or a whole mp3), see tutor/speaker.py
+"""
 import asyncio
-import base64
-import binascii
 import json
 import logging
+import os
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from tutor.config import settings
@@ -16,28 +25,49 @@ from tutor.engine import TutorEngine
 from tutor.llm import LLMClient
 from tutor.prompts import LEVEL_NAMES, TOPICS
 from tutor.stt import SpeechToText
-from tutor.tts import TextToSpeech
+from tutor.tts import TextToSpeech, speed_for_level
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+for _name in ("httpx", "httpx2"):  # one INFO line per API request otherwise
+    logging.getLogger(_name).setLevel(logging.WARNING)
 log = logging.getLogger("server")
 
-STATIC = Path(__file__).parent / "static"
-
-MAX_AUDIO_BYTES = 6 * 1024 * 1024  # ~ several minutes of opus, way more than one utterance
+WEB = Path(__file__).parent / "web" / "dist"
+MAX_FRAME_BYTES = 64 * 1024          # one mic frame is 640 bytes; anything this big is not a frame
 WORD_RE = re.compile(r"^[A-Za-z][A-Za-z'-]{0,39}$")
-
-app = FastAPI(title="Voice English Tutor")
+# When the UI is hosted elsewhere (e.g. Vercel), list its origin(s) here. Every websocket session spends
+# API credit, so other sites must not be able to open one. Empty = same-origin only (the default setup).
+ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 
 # shared, stateless clients (connection pools); all per-learner state lives in TutorEngine
 llm = LLMClient(settings)
 stt = SpeechToText(settings)
 tts = TextToSpeech(settings)
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
-@app.get("/")
-async def index():
-    return FileResponse(STATIC / "index.html")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # open the TLS connections before the first learner arrives (~0.5-1 s each from India)
+    async def warm():
+        # sessions start at level 2 unless the learner picks one, so warm that voice speed
+        await asyncio.gather(llm.warm(), tts.warm(speed_for_level(2)), return_exceptions=True)
+
+    task = asyncio.create_task(warm())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="Asha · voice English tutor", lifespan=lifespan)
+if ALLOWED_ORIGINS:
+    app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["GET"], allow_headers=["*"])
+
+
+def _origin_ok(ws: WebSocket) -> bool:
+    origin = (ws.headers.get("origin") or "").rstrip("/")
+    if not origin:
+        return True  # not a browser (scripts, health checks)
+    host = ws.headers.get("host", "")
+    return origin.split("://", 1)[-1] == host or origin in ALLOWED_ORIGINS
 
 
 @app.get("/health")
@@ -48,6 +78,9 @@ async def health():
         "groq": bool(settings.groq_api_key),
         "llm_provider": settings.llm_provider,
         "llm_model": settings.llm_model,
+        "tts_english": settings.tts_english_provider,
+        "tts_hindi": settings.tts_hindi_provider,
+        "web_built": (WEB / "index.html").exists(),
     }
 
 
@@ -57,35 +90,63 @@ async def client_config():
         "topics": [{"id": k, "label": v["label"]} for k, v in TOPICS.items()],
         "levels": [{"id": k, "label": v} for k, v in LEVEL_NAMES.items()],
         "stt_ready": stt.available,
+        "streaming_stt": bool(settings.deepgram_api_key),
         "llm_ready": llm.ready,
+        "llm_model": settings.llm_model,
     }
 
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
+    if not _origin_ok(ws):
+        log.warning("websocket from %r refused (set ALLOWED_ORIGINS to allow it)", ws.headers.get("origin"))
+        await ws.close(code=1008)
+        return
     await ws.accept()
     send_lock = asyncio.Lock()
+    alive = True
 
     async def send(payload: dict) -> None:
-        async with send_lock:  # turn tasks and the receive loop both send
+        nonlocal alive
+        if not alive:
+            return
+        async with send_lock:  # turn tasks, side tasks and the receive loop all send
             try:
                 await ws.send_text(json.dumps(payload, ensure_ascii=False))
             except (WebSocketDisconnect, RuntimeError):
-                log.info("socket closed, dropping %s", payload.get("type"))
+                alive = False
 
-    engine = TutorEngine(send, llm, stt, tts, settings)
+    async def send_bytes(data: bytes) -> None:
+        nonlocal alive
+        if not alive:
+            return
+        async with send_lock:
+            try:
+                await ws.send_bytes(data)
+            except (WebSocketDisconnect, RuntimeError):
+                alive = False
+
+    engine = TutorEngine(send, llm, stt, tts, settings, send_bytes=send_bytes)
     try:
         while True:
-            raw = await ws.receive_text()
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                break
+            if msg.get("bytes") is not None:
+                if len(msg["bytes"]) <= MAX_FRAME_BYTES:
+                    await engine.feed_audio(msg["bytes"])
+                continue
             try:
-                await handle(engine, json.loads(raw))
-            except (ValueError, KeyError, binascii.Error) as e:
+                await handle(engine, json.loads(msg.get("text") or "{}"))
+            except (ValueError, KeyError, TypeError) as e:
                 await send({"type": "error", "where": "client", "message": f"bad message: {e}"})
             except RuntimeError as e:  # e.g. audio before start
                 await send({"type": "error", "where": "client", "message": str(e)})
     except WebSocketDisconnect:
-        log.info("client disconnected")
+        pass
     finally:
+        alive = False
+        log.info("client disconnected")
         engine.close()
 
 
@@ -97,12 +158,17 @@ async def handle(engine: TutorEngine, msg: dict) -> None:
         level = msg.get("level")
         await engine.start(msg.get("topic", "everyday"), int(level) if level not in (None, "", "auto") else None, seq,
                            review=msg.get("review"))
-    elif kind == "audio":
-        engine.submit_audio(_audio(msg), msg.get("mime"), msg.get("duration_ms"), seq)
+    elif kind == "listen_start":
+        mode = "word" if msg.get("mode") == "word" else "turn"
+        engine.listen_start(seq, mode, _word(msg) if mode == "word" else None)
+    elif kind == "listen_pause":
+        await engine.listen_pause(int(msg.get("silence_ms") or 0))
+    elif kind == "listen_resume":
+        engine.listen_resume()
+    elif kind == "listen_end":
+        await engine.listen_end(int(msg.get("silence_ms") or 0))
     elif kind == "say_word":
         engine.say_word(_word(msg))
-    elif kind == "pron_check":
-        engine.check_word(_word(msg), _audio(msg), msg.get("mime"), msg.get("duration_ms"))
     elif kind == "text":
         engine.submit_text(str(msg.get("text", "")), seq)
     elif kind == "interrupt":
@@ -115,16 +181,9 @@ async def handle(engine: TutorEngine, msg: dict) -> None:
     elif kind == "end":
         engine.end(seq)
     elif kind == "ping":
-        await engine.emit(None, {"type": "pong"})
+        await engine.emit(None, {"type": "pong", "t": msg.get("t")})
     else:
         raise ValueError(f"unknown type {kind!r}")
-
-
-def _audio(msg: dict) -> bytes:
-    audio = base64.b64decode(msg.get("data") or "")
-    if len(audio) > MAX_AUDIO_BYTES:
-        raise ValueError("recording too long")
-    return audio
 
 
 def _word(msg: dict) -> str:
@@ -134,7 +193,17 @@ def _word(msg: dict) -> str:
     return word
 
 
+if WEB.exists():
+    app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
+else:
+    @app.get("/")
+    async def not_built():
+        return HTMLResponse("<h2>Web client not built</h2><p>Run <code>cd web && npm install && npm run build</code>, "
+                            "then reload.</p>", status_code=503)
+
+
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("server:app", host="127.0.0.1", port=8000, reload=False)
+    uvicorn.run("server:app", host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")),
+                proxy_headers=True, forwarded_allow_ips="*", reload=False)
