@@ -42,6 +42,7 @@ def heuristic_level(text: str, language: str, had_major_error: bool) -> float:
 class ProficiencyTracker:
     score: float = 2.5
     level: int = 2
+    start_level: int = 2
     observations: int = 0
     history: list[tuple[int, float, int]] = field(default_factory=list)  # (turn, score, level)
     changes: list[LevelChange] = field(default_factory=list)
@@ -51,7 +52,7 @@ class ProficiencyTracker:
         if level is None:
             return cls()
         level = max(1, min(5, int(level)))
-        return cls(score=float(level), level=level)
+        return cls(score=float(level), level=level, start_level=level)
 
     def update(self, turn: int, text: str, language: str, llm_estimate: float | None,
                had_major_error: bool) -> LevelChange | None:
