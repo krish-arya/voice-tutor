@@ -7,12 +7,13 @@ Groq Whisper is the fallback if Deepgram is down / not configured.
 import asyncio
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 from openai import AsyncOpenAI
 
 from .config import Settings
+from .pronunciation import Word
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ class Transcript:
     text: str
     language: str | None
     provider: str
+    words: list[Word] = field(default_factory=list)  # deepgram only: per-word confidence
 
 
 def _clean_mime(mime: str | None) -> str:
@@ -115,7 +117,12 @@ class SpeechToText:
         alt = channel["alternatives"][0]
         langs = alt.get("languages") or []
         language = langs[0] if langs else channel.get("detected_language")
-        return Transcript(text=(alt.get("transcript") or "").strip(), language=language, provider="deepgram")
+        words = [
+            Word(w.get("punctuated_word") or w.get("word") or "", float(w.get("confidence") or 0), w.get("language"))
+            for w in alt.get("words") or []
+        ]
+        return Transcript(text=(alt.get("transcript") or "").strip(), language=language, provider="deepgram",
+                          words=[w for w in words if w.word])
 
     async def _whisper(self, audio: bytes, mime: str) -> Transcript:
         ext = mime.split("/")[-1] or "webm"

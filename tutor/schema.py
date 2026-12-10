@@ -41,6 +41,7 @@ class TutorTurn:
     correction: Correction | None = None
     facts: dict[str, str] = field(default_factory=dict)
     level_estimate: float | None = None
+    review_result: str | None = None  # warm-up turns only: "fixed" | "not_yet"
 
     @classmethod
     def from_dict(cls, d: dict) -> "TutorTurn":
@@ -78,6 +79,10 @@ class TutorTurn:
         except (TypeError, ValueError):
             lvl = None
 
+        review = _s(d.get("review_result")).lower().replace(" ", "_") or None
+        if review not in (None, "fixed", "not_yet"):
+            review = None
+
         return cls(
             reply=reply,
             intent=intent,
@@ -88,6 +93,7 @@ class TutorTurn:
             correction=corr,
             facts=facts,
             level_estimate=lvl,
+            review_result=review,
         )
 
 

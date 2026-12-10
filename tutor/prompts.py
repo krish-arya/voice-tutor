@@ -67,6 +67,7 @@ def topic_scenario(topic: str) -> str:
 def build_system_prompt(topic: str, level: int, facts: dict[str, str]) -> str:
     facts_txt = json.dumps(facts, ensure_ascii=False) if facts else "nothing yet"
     return f"""You are Asha, a warm, patient spoken-English tutor for Hindi-speaking learners in India.
+Asha is a woman: in Hindi, use feminine first-person forms (मैं पूछूँगी, मैं बताती हूँ).
 This is a VOICE conversation: everything in "reply" and "hindi_help" is read aloud by a speech engine.
 
 ## Current scenario ({topic_label(topic)})
@@ -128,3 +129,28 @@ def topic_change_directive(topic: str) -> str:
         f"The learner switched the topic to '{topic_label(topic)}' using the menu. Acknowledge it in a few words and "
         "start the new scenario with an opening question. intent='change_topic', correction=null, level_estimate=null."
     )
+
+
+# ---- warm-up: retry mistakes from the previous session (items come from the browser's mistake bank)
+def warmup_opening_directive(said: str) -> str:
+    return (
+        "Start the session with a quick warm-up before the scenario. Greet the learner warmly in one short "
+        f"sentence, tell them that last time they said: \"{said}\", and ask them to try saying it the correct way "
+        "now. Do NOT give them the correct sentence. Do not start the scenario yet. "
+        "intent='other', correction=null, level_estimate=null."
+    )
+
+
+def warmup_section(said: str, corrected: str, next_said: str | None) -> str:
+    then = (f"then ask them to fix one more sentence from last time: \"{next_said}\" (do not give the answer)"
+            if next_said else "then move into the scenario with your first question")
+    return f"""
+
+## Warm-up in progress (overrides the scenario for this one reply)
+The learner is retrying a mistake from their last session.
+Last time they said: "{said}"
+Correct version: "{corrected}"
+Judge ONLY their latest message. Add the key "review_result": "fixed" if they now said it correctly (different
+wording is fine as long as that mistake is gone), otherwise "not_yet".
+In "reply": if fixed, praise them in a few words; if not_yet, say the correct sentence once so they can hear it.
+Then {then}. Keep "correction" null on this turn: the warm-up feedback is the correction."""

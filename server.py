@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import logging
+import re
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -23,6 +24,7 @@ log = logging.getLogger("server")
 STATIC = Path(__file__).parent / "static"
 
 MAX_AUDIO_BYTES = 6 * 1024 * 1024  # ~ several minutes of opus, way more than one utterance
+WORD_RE = re.compile(r"^[A-Za-z][A-Za-z'-]{0,39}$")
 
 app = FastAPI(title="Voice English Tutor")
 
@@ -82,7 +84,7 @@ async def ws_endpoint(ws: WebSocket):
     except WebSocketDisconnect:
         log.info("client disconnected")
     finally:
-        engine.turns.cancel()
+        engine.close()
 
 
 async def handle(engine: TutorEngine, msg: dict) -> None:
@@ -91,12 +93,14 @@ async def handle(engine: TutorEngine, msg: dict) -> None:
     seq = int(seq) if seq is not None else None
     if kind == "start":
         level = msg.get("level")
-        await engine.start(msg.get("topic", "everyday"), int(level) if level not in (None, "", "auto") else None, seq)
+        await engine.start(msg.get("topic", "everyday"), int(level) if level not in (None, "", "auto") else None, seq,
+                           review=msg.get("review"))
     elif kind == "audio":
-        audio = base64.b64decode(msg.get("data") or "")
-        if len(audio) > MAX_AUDIO_BYTES:
-            raise ValueError("recording too long")
-        engine.submit_audio(audio, msg.get("mime"), msg.get("duration_ms"), seq)
+        engine.submit_audio(_audio(msg), msg.get("mime"), msg.get("duration_ms"), seq)
+    elif kind == "say_word":
+        engine.say_word(_word(msg))
+    elif kind == "pron_check":
+        engine.check_word(_word(msg), _audio(msg), msg.get("mime"), msg.get("duration_ms"))
     elif kind == "text":
         engine.submit_text(str(msg.get("text", "")), seq)
     elif kind == "interrupt":
@@ -112,6 +116,20 @@ async def handle(engine: TutorEngine, msg: dict) -> None:
         await engine.emit(None, {"type": "pong"})
     else:
         raise ValueError(f"unknown type {kind!r}")
+
+
+def _audio(msg: dict) -> bytes:
+    audio = base64.b64decode(msg.get("data") or "")
+    if len(audio) > MAX_AUDIO_BYTES:
+        raise ValueError("recording too long")
+    return audio
+
+
+def _word(msg: dict) -> str:
+    word = str(msg.get("word") or "").strip()
+    if not WORD_RE.match(word):
+        raise ValueError("not a single English word")
+    return word
 
 
 if __name__ == "__main__":

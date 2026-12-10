@@ -45,9 +45,12 @@ def _session_data(st: SessionState) -> dict:
         "level_end": LEVEL_NAMES[st.level],
         "level_changes": [{"turn": c.turn, "from": c.old, "to": c.new} for c in st.proficiency.changes],
         "mistakes": [
-            {"said": m.said, "better": m.correction.corrected, "kind": m.correction.kind, "severity": m.correction.severity}
+            {"said": m.said, "better": m.correction.corrected, "kind": m.correction.kind, "severity": m.correction.severity,
+             "explanation_hi": m.correction.explanation_hi}
             for m in st.mistakes
         ],
+        "warmup_from_last_session": [{"said": r["said"], "fixed": r["fixed"]} for r in st.review_results],
+        "unclear_words": [w["word"] for w in st.pron.as_list()],
         "hindi_used": [{"said": h.said, "english": h.english} for h in st.hindi_uses],
         "learner_sentences": learner_lines,
     }
@@ -126,6 +129,22 @@ def render_markdown(st: SessionState, data: dict, fb: dict) -> str:
             lines.append(f"| {i} | {_cell(m.said)} | **{_cell(c.corrected)}** | {_cell(c.explanation_hi)} | {c.kind}, {c.severity} |")
     else:
         lines.append("No significant mistakes noticed in this session. Well done!")
+
+    if st.review_results:
+        fixed = sum(r["fixed"] for r in st.review_results)
+        lines += ["", f"## Warm-up: mistakes from last time ({fixed}/{len(st.review_results)} fixed)",
+                  "| Last time | Correct | Today you said | |", "|---|---|---|---|"]
+        lines += [f"| {_cell(r['said'])} | **{_cell(r['corrected'])}** | {_cell(r['attempt'])} | {'✅ fixed' if r['fixed'] else '🔁 keep practising'} |"
+                  for r in st.review_results]
+
+    words = st.pron.as_list()
+    if words:
+        lines += ["", "## Words to practise saying",
+                  "_Asha wasn't sure she heard these clearly (speech-recognition confidence, a rough guide, not an exact pronunciation score)._",
+                  "", "| Word | Clarity | Practice |", "|---|---|---|"]
+        for w in words:
+            done = "✅ said clearly" if w["passed"] else (f"{w['tries']} tries, keep going" if w["tries"] else "not practised yet")
+            lines.append(f"| {_cell(w['word'])} | {round(w['lowest'] * 100)}% | {done} |")
 
     if st.hindi_uses:
         lines += ["", "## When you switched to Hindi / Hinglish", "| You said | In English |", "|---|---|"]

@@ -10,6 +10,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
+from .pronunciation import PronunciationLog
 from .proficiency import ProficiencyTracker
 from .schema import Correction
 
@@ -41,6 +42,15 @@ class HindiUse:
 
 
 @dataclass
+class ReviewItem:
+    """A mistake from an earlier session (sent by the browser's mistake bank) to retry as a warm-up."""
+    id: str
+    said: str
+    corrected: str
+    explanation_hi: str = ""
+
+
+@dataclass
 class SessionState:
     topic: str
     proficiency: ProficiencyTracker
@@ -52,6 +62,9 @@ class SessionState:
     hindi_uses: list[HindiUse] = field(default_factory=list)
     topics_visited: list[str] = field(default_factory=list)
     latencies: list[dict] = field(default_factory=list)
+    pron: PronunciationLog = field(default_factory=PronunciationLog)
+    review_queue: list[ReviewItem] = field(default_factory=list)   # warm-up items still to ask
+    review_results: list[dict] = field(default_factory=list)
     learner_turns: int = 0
     last_spoken_correction_turn: int | None = None
 
