@@ -6,13 +6,14 @@ Two signals per learner turn:
 
 They are blended and fed into an exponential moving average, so one great or one bad sentence
 doesn't swing the level. The *discrete* level (what the prompt actually uses) only changes once
-the score has moved clearly past the boundary (hysteresis), so the tutor doesn't flip-flop
-between styles every turn.
+the score has moved clearly past the boundary (hysteresis) on two turns in a row, so the
+tutor doesn't flip-flop between styles, or jump after one lucky sentence.
 """
 from dataclasses import dataclass, field
 
 ALPHA = 0.35  # EMA weight of the newest observation
-HYSTERESIS = 0.6  # score must be this far from current level to switch
+HYSTERESIS = 0.6  # score must be this far from current level to switch...
+CONFIRM_TURNS = 2  # ...on this many consecutive updates
 LLM_WEIGHT = 0.65
 
 
@@ -46,6 +47,7 @@ class ProficiencyTracker:
     observations: int = 0
     history: list[tuple[int, float, int]] = field(default_factory=list)  # (turn, score, level)
     changes: list[LevelChange] = field(default_factory=list)
+    _streak: int = 0  # consecutive updates past the boundary, signed by direction
 
     @classmethod
     def starting_at(cls, level: int | None) -> "ProficiencyTracker":
@@ -67,8 +69,15 @@ class ProficiencyTracker:
         self.observations += 1
 
         change = None
-        if abs(self.score - self.level) >= HYSTERESIS:
+        diff = self.score - self.level
+        if abs(diff) >= HYSTERESIS:
+            step = 1 if diff > 0 else -1
+            self._streak = self._streak + step if self._streak * step > 0 else step
+        else:
+            self._streak = 0
+        if abs(self._streak) >= CONFIRM_TURNS:
             new = max(1, min(5, round(self.score)))
+            self._streak = 0
             if new != self.level:
                 direction = "up" if new > self.level else "down"
                 reason = (
