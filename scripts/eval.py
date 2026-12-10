@@ -77,11 +77,18 @@ CASES = [
 
 async def speak_as_learner(text: str) -> bytes:
     """Make learner audio for --voice mode (different voice from the tutor)."""
-    buf = bytearray()
-    async for c in edge_tts.Communicate(text, "en-IN-PrabhatNeural").stream():
-        if c["type"] == "audio":
-            buf.extend(c["data"])
-    return bytes(buf)
+    for attempt in range(5):  # edge drops connections now and then; it's the test harness, just retry
+        buf = bytearray()
+        try:
+            async for c in edge_tts.Communicate(text, "en-IN-PrabhatNeural").stream():
+                if c["type"] == "audio":
+                    buf.extend(c["data"])
+            if buf:
+                return bytes(buf)
+        except Exception as e:
+            print(f"   (learner voice attempt {attempt + 1} failed: {type(e).__name__})")
+        await asyncio.sleep(0.5 * (attempt + 1))
+    raise RuntimeError("could not synthesise learner audio")
 
 
 async def run_case(eng: TutorEngine, sink: list, text: str, voice: bool, seq: int) -> list:

@@ -5,9 +5,15 @@ restaurant, introducing yourself, everyday chat) and corrects the mistakes that 
 briefly in Hindi. She switches to Hindi when you're stuck, adapts her difficulty to your level, and
 gives you a written summary at the end.
 
+Two extras beyond the brief:
+- **Pronunciation spotlight.** Words Asha didn't hear clearly are underlined in your message. Tap one
+  to hear it slowly, say it again, and get a ✓ when it comes through clearly.
+- **Mistake bank and warm-up.** Corrections are saved in your browser. The next session opens by
+  asking you to retry last time's mistakes, and the report tracks your corrections across sessions.
+
 - **Backend:** Python, FastAPI + WebSocket, asyncio
 - **STT:** Deepgram Nova-3 (multilingual), with Groq Whisper as fallback
-- **LLM:** Llama 3.3 70B on Groq
+- **LLM:** `openai/gpt-oss-120b` on Groq (falls back to `gpt-oss-20b` when rate-limited)
 - **TTS:** edge-tts (Indian English + Hindi voices); Deepgram Aura optional for English
 - **Client:** a single page in plain JS (mic capture, voice activity detection, playback queue)
 
@@ -33,7 +39,9 @@ python server.py                # -> http://127.0.0.1:8000
 | `GROQ_API_KEY` | the LLM, plus the Whisper STT fallback | console.groq.com (free tier) |
 
 Either key alone gives you working STT; the LLM needs Groq (or any OpenAI-compatible endpoint via
-`LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY`). TTS needs no key.
+`LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY`). TTS needs no key, but with a Deepgram key Deepgram Aura
+becomes the automatic backup voice for English. Other optional settings: `LLM_FALLBACK_MODEL`,
+`LLM_REASONING_EFFORT` (default `low`), `PRON_FLAG_BELOW` (default `0.70`), `TTS_ENGLISH_PROVIDER`.
 
 Scripted evaluation against the real services: `python -m scripts.eval --voice` (see section 5).
 
@@ -43,7 +51,10 @@ Scripted evaluation against the real services: `python -m scripts.eval --voice` 
 3. **Hands-free**: tick the box and just talk. Speaking over Asha interrupts her (barge-in).
 4. **हिंदी में समझाओ** asks for a Hindi explanation; you can also just say "samajh nahi aaya".
 5. Change topic by voice ("can we practise ordering food instead?") or with the menu.
-6. **End session** gives you the summary, which you can download as Markdown.
+6. **Underlined words** in your messages are words Asha didn't hear clearly. Tap one to practise it.
+7. **End session** gives you the summary, which you can download as Markdown. Next time you start,
+   Asha opens with a warm-up on your saved mistakes (the "Warm-up ready" card on the start screen;
+   **Reset** clears it).
 
 ---
 
@@ -74,6 +85,7 @@ Scripted evaluation against the real services: `python -m scripts.eval --voice` 
 | `tutor/corrections.py` | which corrections are spoken, and how a turn's audio is assembled |
 | `tutor/proficiency.py` | running level estimate |
 | `tutor/summary.py` | end-of-session report |
+| `tutor/pronunciation.py` | which low-confidence words to flag, and checking a practice attempt |
 | `tutor/stt.py`, `tts.py`, `llm.py` | provider clients with timeouts, retries and fallbacks |
 | `static/` | the client |
 
@@ -85,9 +97,10 @@ Scripted evaluation against the real services: `python -m scripts.eval --voice` 
 |---|---|---|
 | Speech-to-text | **Deepgram Nova-3, `language=multi`** | Handles Hindi↔English code-switching inside one utterance ("mera experience customer support mein hai"), which is how learners actually talk. Fast on short clips. |
 | STT fallback | **Groq `whisper-large-v3-turbo`** | Free and good at Hindi. Used automatically if Deepgram errors or times out. Known Whisper silence hallucinations ("Thank you.") are filtered out. |
-| LLM | **Llama 3.3 70B on Groq** | Free tier, very fast (sub-second for our short JSON replies), and understands Hindi, Hinglish and Romanised Hindi well. Smaller models were noticeably worse at choosing *which* mistake to correct and at writing natural Hindi. |
+| LLM | **`openai/gpt-oss-120b` on Groq**, reasoning effort `low` | Free tier, ~0.9–1.9 s for a full JSON turn, and good with Hindi, Hinglish and Romanised Hindi. Low reasoning effort keeps it fast while still choosing sensibly *which* mistake to correct. (The project started on Llama 3.3 70B, which is no longer offered to this Groq key, so it returns 404.) |
+| LLM fallback | **`openai/gpt-oss-20b`** | Groq's free tier allows 8k tokens per minute *per model*, and a turn is ~2k tokens, so a fast learner can hit the cap. On a 429 the call switches to the smaller model, which has its own budget, instead of stalling. |
 | TTS | **edge-tts: `en-IN-NeerjaNeural` + `hi-IN-SwaraNeural`** | Free neural voices. An Indian-English accent is easier for the target learner to follow, and the Hindi voice is from the same family so the switch isn't jarring. Speaking rate slows down at A1/A2. |
-| TTS (optional) | Deepgram Aura (`TTS_ENGLISH_PROVIDER=deepgram`) | Lower latency for English, but no Hindi voices, so Hindi stays on edge. |
+| TTS backup | Deepgram Aura (`aura-2-thalia-en`) | Used automatically for English when edge fails. After an edge failure, English goes straight to Aura for 60 s (a small circuit breaker), so every sentence doesn't pay for edge's retries. Aura has no Hindi voice, so Hindi stays on edge, and the browser's own voice is the last resort. `TTS_ENGLISH_PROVIDER=deepgram` makes Aura primary. |
 
 **Why FastAPI + a custom page instead of Streamlit/Gradio:** interruption handling is the core of this
 task. Streamlit reruns the whole script on every interaction and can't stop audio mid-sentence or keep
@@ -172,12 +185,49 @@ sections.
 |---|---|
 | Recording empty / too short / silence | Rejected on the client and the server, with "I didn't catch that…" and nothing committed |
 | Deepgram error/timeout | Falls back to Groq Whisper automatically |
-| LLM timeout / 5xx / rate limit | One retry with backoff, then a friendly error. The learner's message is kept, so speaking again just works |
-| Invalid JSON from the LLM | One retry, then an error |
-| TTS failure | Retried, then the client reads that sentence with the browser's own speech synthesis |
+| LLM timeout / 5xx | One retry with backoff, then a friendly error. The learner's message is kept, so speaking again just works |
+| LLM rate limit (429) | Switch to the fallback model; if both are limited, wait for `retry-after` (≤ 6 s) once |
+| Invalid JSON from the LLM | Groq rejects bad JSON server-side (`json_validate_failed`). The rejected text is recovered from the error if possible; otherwise retry once without JSON mode. If the model answers in plain prose twice, the prose is used as the reply and that turn's analysis is skipped |
+| TTS failure | edge retried (6 s per attempt), then Deepgram Aura for English, then the browser's own speech synthesis |
 | Missing API keys | Shown on the start screen and in error messages |
 | Bad websocket message / audio over 6 MB | Error event; the session stays alive |
 | Socket closes mid-turn | Running turn is cancelled |
+
+### 4.8 Pronunciation spotlight
+Deepgram returns a confidence score for every word. When a learner says a word Deepgram is unsure
+about, that is often a pronunciation problem (or mumbling or noise). `pronunciation.py` flags at most
+three such words per message. It skips Hindi words, very short words and very common words, whose low
+scores are mostly noise. The threshold is 0.70, adjustable with `PRON_FLAG_BELOW`.
+
+- The flagged words are underlined in the learner's bubble. Tapping one opens a small practice
+  sheet. Asha says the word twice at -35% speed (cached after the first time).
+- **Say it** records just that word (max 3.5 s) and sends it through the same STT. It passes if the
+  target word comes back with confidence ≥ 0.80.
+- These requests run **beside** the conversation, not as turns. They never cancel or delay Asha's
+  reply, and the stale-response logic is untouched.
+- The report gets a "Words to practise saying" table, with how clearly each word was heard and
+  whether the learner later said it clearly.
+
+This is deliberately worded as "Asha wasn't sure she heard this clearly", **not** as a pronunciation
+score. STT confidence is a proxy: no phonemes are compared, and a noisy room lowers it too. With
+the Whisper fallback there are no per-word scores, so nothing is flagged.
+
+### 4.9 Mistake bank and warm-up (memory across sessions)
+- Every correction is saved in the browser's `localStorage` **when it happens**, so closing the tab
+  mid-session loses nothing. Repeating an old mistake marks it unfixed again.
+- On **Start**, the client sends up to two unfixed mistakes, serious ones and the most recent first,
+  with the `start` message. The server sanitises them, since this is user-controlled storage.
+- Asha opens with "Last time you said …, can you say it correctly now?". While a warm-up item is
+  pending, the system prompt gets a short warm-up section, and the LLM returns
+  `review_result: fixed | not_yet` in the same single JSON call. If it leaves the field out, a token
+  overlap check decides. Asha praises the learner, or says the correct sentence once, then moves on
+  to the next item or into the scenario.
+- On a warm-up turn the regular correction is shown, not spoken, so the learner doesn't hear the
+  same fix twice.
+- The report adds "Warm-up: mistakes from last time (x/y fixed)". The client draws a
+  corrections-per-session chart and tiles for fixed / still in the bank / words now said clearly.
+
+No account or database is needed for this. The trade-off is that the bank is per browser.
 
 ---
 
@@ -200,10 +250,27 @@ Each case is checked automatically, and `eval/results.md` gets the full transcri
 
 ### Results
 
-<!-- Run `python -m scripts.eval --voice` and fill these in from eval/results.md -->
-- Test cases handled correctly: **_/8**
-- Average latency on my machine: STT **_ ms**, LLM **_ ms**, end of speech → first audio **_ ms**
-- Incorrect / unexpected responses: _
+Run on 10 Dec 2026 in `--voice` mode (learner TTS → Deepgram → gpt-oss-120b → TTS), over a home
+connection in India:
+
+- Test cases handled correctly: **8/8**
+- Average latency: STT **1745 ms**, LLM **1172 ms**, end of learner speech → first tutor audio
+  **5257 ms** (min 4336, max 6884)
+- What else came up while getting there:
+  - **Rate limits and broken JSON.** Earlier runs failed cases 7 and 8. Groq's 8k-tokens/minute
+    cap was hit, and gpt-oss sometimes answered in plain prose, which Groq rejects as invalid JSON.
+    Both are now handled (section 4.7). In the final run, the rate-limit fallback fired once and the
+    case still passed.
+  - **Unreliable voice service.** On this connection, edge-tts drops connections now and then. One
+    earlier run had a 19.9 s first-audio outlier while edge hung until its timeout. The 6 s timeout
+    plus the Aura backup brought the worst case down to 6.9 s.
+  - **Case 4 (confused).** The Hindi help sometimes uses the masculine form ("पूछ रहा हूँ") even
+    though the prompt says Asha is female.
+  - **Case 2.** "very less" was rated a *minor* mistake, so it was shown but not spoken. That is
+    the policy working as designed, though a teacher might call it major.
+- Live end-to-end session over the real websocket (not part of the eval script). The warm-up item
+  was judged fixed. The word-practice check for "analyst" passed at confidence 1.0, and the slow
+  word audio arrived.
 - Full report: [eval/results.md](eval/results.md)
 
 ### Limitations found
@@ -216,8 +283,18 @@ Each case is checked automatically, and `eval/results.md` gets the full transcri
 - **The level estimate is indicative.** It's based on a handful of short turns and an LLM's
   judgement, not a calibrated test.
 - **STT "corrects" learners:** smart formatting sometimes fixes small grammar slips before the LLM
-  sees them, so some errors are never detected. Pronunciation isn't assessed at all.
-- **State is in memory, per websocket.** Reloading the page loses the session.
+  sees them, so some errors are never detected.
+- **Pronunciation feedback is a proxy.** It uses STT word confidence, not phoneme-level scoring.
+  A clear-but-wrong pronunciation that STT still recognises won't be flagged, and noise can flag a
+  word that was said fine. A real mispronunciation can also be "auto-corrected" by STT into the
+  intended word.
+- **Free-tier limits.** Groq allows 8k tokens per minute per model. The fallback model covers
+  bursts, but a very fast learner can still briefly get the weaker model.
+- **Most latency is network.** From this connection, Deepgram's REST endpoint takes ~1.5–2 s even
+  for short clips, and edge-tts ~2 s for the first sentence.
+- **State is in memory, per websocket.** Reloading the page loses the current session (the mistake
+  bank survives, because it is saved as it happens). The bank is per browser, and clearing site data
+  clears it.
 - edge-tts is an unofficial endpoint. It works well, but it can change without notice (it already
   needed a version bump once during development).
 
@@ -226,9 +303,10 @@ Each case is checked automatically, and `eval/results.md` gets the full transcri
    into reply and analysis, and sentence-level TTS as tokens arrive. That would bring the first audio
    to roughly 1 s.
 2. A neural VAD (Silero in the browser via ONNX) for robust barge-in and no clipped starts.
-3. Persist learner profiles (SQLite) so level and recurring mistakes carry across sessions, plus
-   spaced repetition for those mistakes.
-4. Pronunciation feedback using word-level confidence from STT.
+3. Move the mistake bank server-side (SQLite + a learner id) so it follows the learner across
+   devices, and schedule warm-up items with spaced repetition instead of "most recent first".
+4. Real pronunciation scoring: forced alignment against the target word's phonemes (e.g. a
+   wav2vec2 phoneme model) instead of STT confidence.
 5. A labelled set of 50+ learner utterances to measure correction precision/recall and tune the
    minor/major policy.
 
