@@ -44,7 +44,9 @@ async def index():
 async def health():
     return {
         "deepgram": bool(settings.deepgram_api_key),
+        "openai": bool(settings.openai_api_key),
         "groq": bool(settings.groq_api_key),
+        "llm_provider": settings.llm_provider,
         "llm_model": settings.llm_model,
     }
 
@@ -55,7 +57,7 @@ async def client_config():
         "topics": [{"id": k, "label": v["label"]} for k, v in TOPICS.items()],
         "levels": [{"id": k, "label": v} for k, v in LEVEL_NAMES.items()],
         "stt_ready": stt.available,
-        "llm_ready": bool(settings.llm_api_key),
+        "llm_ready": llm.ready,
     }
 
 

@@ -114,7 +114,7 @@ async def main(args) -> int:
     seq = 1
     await eng.start("job_interview", None, client_seq=seq)
     await eng.turns.wait()
-    opening = tutor(sink).get("reply", "(no opening - is GROQ_API_KEY set?)")
+    opening = tutor(sink).get("reply", "(no opening - is OPENAI_API_KEY or GROQ_API_KEY set?)")
     print("TUTOR:", opening)
 
     results = []

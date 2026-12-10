@@ -748,7 +748,7 @@ async function init() {
   if (cfg) {
     buildSetup(cfg);
     const warn = [];
-    if (!cfg.llm_ready) warn.push("No LLM key configured (GROQ_API_KEY), so Asha can't reply yet.");
+    if (!cfg.llm_ready) warn.push("No LLM key configured (OPENAI_API_KEY or GROQ_API_KEY), so Asha can't reply yet.");
     if (!cfg.stt_ready) warn.push("No speech-to-text key (DEEPGRAM_API_KEY / GROQ_API_KEY). Typing only.");
     if (warn.length) { $("#setupWarn").textContent = warn.join(" "); $("#setupWarn").classList.remove("hidden"); }
   }
