@@ -29,6 +29,7 @@ export interface UIState {
   // live session
   phase: Phase;
   handsFree: boolean;
+  focusVoice: boolean; // near-field gate: ignore quieter voices around the learner
   session: SessionInfo;
   items: Item[];
   metrics: Metrics[];
@@ -52,6 +53,7 @@ export const useUI = create<UIState>((set) => ({
   level: "auto",
   phase: "connecting",
   handsFree: true,
+  focusVoice: true,
   session: emptySession(),
   items: [],
   metrics: [],

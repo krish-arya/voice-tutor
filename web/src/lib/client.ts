@@ -198,6 +198,12 @@ class TutorClient {
     if (!ui().handsFree) this.beginCapture("turn");
   }
 
+  setFocusVoice(on: boolean) {
+    setUI({ focusVoice: on });
+    this.vad.focus = on;
+    toast(on ? "Focus on my voice: quieter voices around you are ignored." : "Listening to every voice in the room.");
+  }
+
   setHandsFree(on: boolean) {
     setUI({ handsFree: on });
     this.vad.reset();
@@ -309,6 +315,7 @@ class TutorClient {
           this.upsert({ kind: "learner", id: "live", text: m.text, live: true });
         break;
       case "transcript":
+        if (m.words?.length) this.vad.learn(); // real speech came back: that was the learner's voice
         setUI((s) => {
           const item: Item = { kind: "learner", id: `u${m.turn_id}`, turnId: m.turn_id, text: m.text, words: m.words, flags: m.flags };
           const i = s.items.findIndex((x) => x.id === "live");
@@ -368,6 +375,7 @@ class TutorClient {
         this.note(`New situation: ${m.label}`, "topic");
         break;
       case "no_speech":
+        this.vad.forget();
         this.waiting = false;
         setUI((s) => ({ items: s.items.filter((i) => i.id !== "live"), phase: "idle" }));
         toast(m.message);
@@ -387,6 +395,8 @@ class TutorClient {
         this.gotWordAudio(m);
         break;
       case "pron_result":
+        if (m.heard) this.vad.learn();
+        else this.vad.forget();
         this.pronResult(m);
         break;
       case "summary":
@@ -543,18 +553,30 @@ class TutorClient {
     const p = ui().pron;
     if (!p || p.word !== m.word) return;
     if (m.error) return setUI({ pron: { ...p, status: "bad", message: `Couldn't check that (${m.error}).` } });
+    const judged = {
+      confidence: m.confidence,
+      score: m.score ?? null,
+      heardAs: m.heard_as || "",
+      ipa: m.ipa || "",
+      heardIpa: m.heard_ipa || "",
+      issues: m.issues || [],
+      tipHi: m.tip_hi || "",
+    };
     if (m.ok) {
       bank.wordPassed(m.word);
       setUI((s) => ({
-        pron: { ...p, status: "good", confidence: m.confidence, message: `Clear! Riya heard “${m.word}”.` },
+        pron: { ...p, ...judged, status: "good", message: `Clear! That sounded like “${m.word}”.` },
         items: s.items.map((it) =>
           it.kind === "learner" && it.flags ? { ...it, flags: it.flags.map((f) => (f.key === m.word ? { ...f, confidence: 1 } : f)) } : it,
         ),
       }));
       return;
     }
-    const msg = m.message || (m.heard ? `Riya heard “${m.heard}”. Listen once more and try again.` : "Not clear yet. Listen once more and try again.");
-    setUI({ pron: { ...p, status: "bad", confidence: m.confidence, message: msg } });
+    const heard = m.judge === "audio" && m.heard_as ? m.heard_as : m.heard;
+    const msg =
+      m.message ||
+      (heard ? `It sounded like “${heard}”. Listen once more and try again.` : "Not clear yet. Listen once more and try again.");
+    setUI({ pron: { ...p, ...judged, status: "bad", message: msg } });
   }
 
   // ---------------------------------------------------------------- summary

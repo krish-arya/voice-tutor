@@ -9,6 +9,12 @@ export const TOPIC_META: Record<string, { icon: string; blurb: string; hi: strin
   restaurant: { icon: "🍛", blurb: "Order food, ask questions, pay the bill", hi: "रेस्टोरेंट में ऑर्डर" },
   introduction: { icon: "👋", blurb: "Talk about yourself, family and work", hi: "अपना परिचय दें" },
   everyday: { icon: "☕", blurb: "Easy chat about your day and plans", hi: "रोज़ की बातचीत" },
+  doctor: { icon: "🩺", blurb: "Say how you feel, understand the advice", hi: "डॉक्टर से बात" },
+  shopping: { icon: "🛍️", blurb: "Sizes, prices, a discount, a return", hi: "दुकान पर ख़रीदारी" },
+  travel: { icon: "🚆", blurb: "Tickets, delays and asking the way", hi: "सफ़र और रास्ता पूछना" },
+  customer_care: { icon: "📞", blurb: "Explain a problem and get it fixed", hi: "कस्टमर केयर को कॉल" },
+  office: { icon: "🏢", blurb: "Updates, meetings and asking for leave", hi: "ऑफ़िस में बातचीत" },
+  bank: { icon: "🏦", blurb: "Accounts, cards, UPI and small loans", hi: "बैंक में काम" },
 };
 
 const FALLBACK_TOPICS = Object.keys(TOPIC_META).map((id) => ({ id, label: id }));
@@ -83,7 +89,7 @@ export default function Setup() {
                 <span className="topic-icon" aria-hidden>
                   {meta.icon}
                 </span>
-                <span className="topic-label">{t.label === t.id ? t.id.replace("_", " ") : t.label}</span>
+                <span className="topic-label">{t.label === t.id ? t.id[0].toUpperCase() + t.id.slice(1).replaceAll("_", " ") : t.label}</span>
                 <span className="topic-blurb">{meta.blurb}</span>
                 <span className="topic-hi" lang="hi">
                   {meta.hi}

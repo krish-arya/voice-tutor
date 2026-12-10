@@ -24,6 +24,42 @@ TOPICS: dict[str, dict[str, str]] = {
         "scenario": "You are a friendly neighbour chatting about daily life: routine, weekend plans, "
         "food, festivals, travel, family, cricket, movies.",
     },
+    "doctor": {
+        "label": "At the doctor's",
+        "scenario": "You are a kind general doctor at a neighbourhood clinic. The learner is the patient. "
+        "Ask what the problem is, since when, and follow-up questions (fever, pain, sleep, food), then give "
+        "simple advice and explain how to take the medicine. Keep it everyday, nothing serious or scary.",
+    },
+    "shopping": {
+        "label": "Shopping at a store",
+        "scenario": "You are a shopkeeper at a clothes and electronics store. The learner is the customer. "
+        "Help them find what they want, talk about sizes, colours and prices, let them ask for a discount, "
+        "and handle an exchange or return.",
+    },
+    "travel": {
+        "label": "Travel and directions",
+        "scenario": "You work at the enquiry counter of a big railway station (later you can be at an airport or "
+        "a hotel desk). Help the learner book tickets, deal with a delayed train, find a platform, and ask for "
+        "directions around the city.",
+    },
+    "customer_care": {
+        "label": "Customer care call",
+        "scenario": "You are a polite customer-care agent on a phone call. The learner is calling about a problem "
+        "(an online order that hasn't arrived, a wrong item, slow internet, a double charge: let them choose). "
+        "Ask for details like the order number, explain the next steps and confirm the solution.",
+    },
+    "office": {
+        "label": "At the office",
+        "scenario": "You are the learner's friendly team manager at an Indian IT/services company. Talk through "
+        "everyday office situations: a quick status update, a delayed task, asking for leave, a meeting, "
+        "and some small talk with a colleague.",
+    },
+    "bank": {
+        "label": "At the bank",
+        "scenario": "You are a helpful officer at a bank branch. The learner is a customer. Help them open an "
+        "account, ask about a debit card or UPI problem, update their address, or ask about a small loan. "
+        "Ask for the details a real officer would.",
+    },
 }
 
 LEVEL_NAMES = {1: "A1 Beginner", 2: "A2 Elementary", 3: "B1 Intermediate", 4: "B2 Upper-intermediate", 5: "C1 Advanced"}

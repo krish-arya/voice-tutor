@@ -416,7 +416,7 @@ button:disabled {
 }
 .topics {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 12px;
   margin-bottom: 30px;
 }
@@ -446,7 +446,6 @@ button:disabled {
 }
 .topic-label {
   font-weight: 600;
-  text-transform: capitalize;
 }
 .topic-blurb {
   color: var(--muted);
@@ -1335,6 +1334,52 @@ s {
 }
 .pron-good .pron-meter span {
   background: var(--good);
+}
+.pron-meter:has(+ .pron-score) {
+  margin-bottom: 6px;
+}
+.pron-score {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.pron-score b {
+  color: var(--text);
+  font-size: 17px;
+}
+.pron-ipa {
+  margin-left: 10px;
+  color: var(--faint);
+}
+.pron-issues {
+  list-style: none;
+  padding: 0;
+  margin: 0 auto 10px;
+  max-width: 340px;
+  text-align: left;
+  display: grid;
+  gap: 8px;
+}
+.pron-issues li {
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+.pron-sounds {
+  color: var(--muted);
+}
+.pron-tip {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 2px;
+}
+.pron-tip-hi {
+  margin: 0 auto 14px;
+  max-width: 340px;
+  color: var(--muted);
+  font-size: 14.5px;
 }
 .sheet-actions {
   display: flex;

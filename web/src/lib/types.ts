@@ -95,4 +95,17 @@ export interface PronState {
   status: "idle" | "listening" | "checking" | "good" | "bad";
   message: string;
   confidence?: number | null;
+  score?: number | null; // audio model: how close it sounded, 0-100
+  heardAs?: string;
+  ipa?: string;
+  heardIpa?: string;
+  issues?: PronIssue[];
+  tipHi?: string;
+}
+
+export interface PronIssue {
+  part: string;
+  expected: string;
+  heard: string;
+  tip: string;
 }

@@ -1,13 +1,15 @@
 # Riya: voice-based English tutor for Hindi speakers
 
-Speak to Riya in English, Hindi or Hinglish. She keeps a role-play conversation going (job interview,
-restaurant, introducing yourself, everyday chat) and corrects the mistakes that matter, explaining them
+Speak to Riya in English, Hindi or Hinglish. She keeps a role-play conversation going (10 situations:
+job interview, restaurant, introducing yourself, everyday chat, doctor, shopping, travel, customer care,
+office, bank) and corrects the mistakes that matter, explaining them
 briefly in Hindi. She switches to Hindi when you're stuck, adapts her difficulty to your level, and
 gives you a written summary at the end.
 
 Two extras beyond the brief:
 - **Pronunciation spotlight.** Words Riya didn't hear clearly are underlined in your message. Tap one
-  to hear it slowly, say it again, and get a ✓ when it comes through clearly.
+  to hear it slowly and say it again. An audio AI listens to the attempt and tells you which sound was
+  off ("v sounded like w"), with a tip in Hindi.
 - **Mistake bank and warm-up.** Corrections are saved in your browser. The next session opens by
   asking you to retry last time's mistakes, and the report tracks your corrections across sessions.
 
@@ -263,12 +265,36 @@ assessment. If that call fails, a heuristic fallback still fills every section.
 | Socket closes | Running turn cancelled; the page reconnects and says so |
 
 ### 4.8 Pronunciation spotlight
-Deepgram returns a confidence score for every word. `pronunciation.py` flags at most three
-low-confidence words per message (threshold 0.70, `PRON_FLAG_BELOW`), skipping Hindi words, very
-short words and very common words. Tapping one opens a practice sheet: Riya says it slowly, the
-learner says it, and it streams through the same live STT. It passes at confidence ≥ 0.80. This runs
-beside the conversation and never cancels a turn. It is worded as "Riya wasn't sure she heard this
-clearly", **not** as a pronunciation score: STT confidence is a proxy.
+Two stages: a free hint on every turn, and a careful check only when the learner practises a word.
+
+**Spotting.** Deepgram returns a confidence score for every word. `pronunciation.py` flags at most
+three low-confidence words per message (threshold 0.70, `PRON_FLAG_BELOW`), skipping Hindi words, very
+short words and very common words. Low confidence can also mean noise or mumbling, so the UI only says
+"Riya wasn't sure she heard this clearly".
+
+**Practising.** Tapping a word opens a practice sheet. Riya says it slowly, and meanwhile the text LLM
+looks up the word's standard IPA (~1 s). The learner says the word, and two judges hear the same
+recording in parallel:
+- Deepgram (live STT) must recognise the target word.
+- `gpt-audio` (an OpenAI audio-input model, `PRON_MODEL`) is given the target IPA. It writes down the
+  IPA of what it heard, compares sound by sound, and returns a 0-100 score, the sounds to fix and a
+  tip in Hindi. Two system prompts run at once and their answers are pooled, because the model
+  sometimes replies as if it got no audio.
+
+The word passes when the score is ≥ 80 **and** Deepgram recognised it. If the audio model is
+unavailable or declines to answer, the Deepgram check decides (pass at confidence ≥ 0.80), as before.
+The check takes ~2.5 s, runs beside the conversation and never cancels a turn.
+
+What the testing showed. Eight recordings (four words, each said right and wrong), two runs each,
+11/16 verdicts were right:
+- **Caught, with useful tips:** "wegetable" (score 50-60 vs 85 for the right one) and "comfort table"
+  (70: "reduce the second syllable").
+- **Missed:** "tree" for "three". It hears both recordings as "tree" (scores 75-80). It also let "vorld" pass for "world".
+- **Asking it to write the target IPA itself** made it reply "please play the recording" 10 times out of
+  12. That is why the IPA is looked up separately.
+
+This is a model's judgement of the sounds, not forced-alignment phoneme scoring, and the test
+recordings were synthetic, not real learners.
 
 ### 4.9 Mistake bank and warm-up (memory across sessions)
 Every correction is saved in `localStorage` when it happens. On **Start**, up to two unfixed mistakes
@@ -278,6 +304,26 @@ JSON, and the report adds "Warm-up: x/y fixed" plus a corrections-per-session ch
 database is needed; the trade-off is that the bank is per browser.
 
 ---
+
+### 4.10 Focusing on the learner's voice
+Hands-free mode has to tell the learner from everyone else in the room. The browser does it in three layers (`web/src/lib/mic.ts`):
+1. **Mic processing:** echo cancellation and noise suppression, plus the browser's or OS's own `voiceIsolation` where
+   it exists (it keeps the main voice and removes other sounds). Browsers without it ignore the setting.
+2. **Near-field gate ("Only my voice", on by default).** The learner sits close to the mic, so their voice arrives much
+   louder than someone across the room or a TV. Each time the server confirms an utterance was real speech (a
+   transcript with words came back), the VAD learns the learner's typical level. From then on:
+   - a voice below ~35% of that level can't start a turn or interrupt Riya;
+   - while the learner talks, anything below ~30% counts as silence, so background chatter can't keep their turn
+     open after they stop.
+
+   The gate never asks for more than a fixed loudness, so a learner who once spoke loudly isn't locked out, and
+   tap-to-talk always works.
+3. **Echo guard:** while Riya speaks the threshold is raised, so leftover echo of her own voice doesn't count as
+   the learner.
+
+In a simulation, a voice at 25% of the learner's level started nothing, and the learner's turn ended 0.9 s after
+they stopped even with chatter going on. A learner speaking at 60% of their usual level still got through.
+This works on loudness, not voice identity. A second person speaking as close to the mic still gets through.
 
 ## 5. Evaluation
 
@@ -331,14 +377,17 @@ What the eval caught along the way:
 ### Limitations
 - **The LLM is now the biggest step** (~0.7–1.3 s to first token, with occasional 2 s outliers). The
   next win is a smaller, faster model for the first sentence, or a realtime speech-to-speech model.
-- **The energy VAD is basic.** A noisy room can trigger hands-free mode; tap-to-talk is the reliable mode.
+- **The VAD is energy-based.** The near-field gate (4.10) keeps quieter voices out, but loud non-speech noise
+  close to the mic can still start a turn. It was tuned in simulation, not in many real rooms. Tap-to-talk is the
+  reliable mode.
 - **Echo:** barge-in relies on the browser's echo cancellation; with loud speakers Riya can interrupt
   herself. Headphones fix it.
 - **Two voices.** English (Aura) and Hindi (OpenAI) are different voices, because Aura has no Hindi.
   Using OpenAI for both is one setting (`TTS_ENGLISH_PROVIDER=openai`) at ~0.3 s more per turn.
 - **The level estimate is indicative**, from a handful of short turns.
 - **STT "corrects" learners:** smart formatting sometimes fixes small grammar slips before the LLM sees them.
-- **Pronunciation feedback is a proxy** (STT word confidence, not phoneme scoring).
+- **Pronunciation feedback is an AI judgement, not measurement.** Spotting uses STT confidence; the
+  practice check is an audio model's opinion (11/16 right in testing, weak on th→t). See 4.8.
 - **State is in memory, per websocket.** Reloading loses the current session (the mistake bank survives).
 - **Render's free plan sleeps** after 15 idle minutes; the first visit after that waits ~1 min.
 
@@ -346,5 +395,5 @@ What the eval caught along the way:
 1. A neural VAD (Silero via ONNX in the AudioWorklet) for robust hands-free mode in noisy rooms.
 2. Try a realtime speech-to-speech model for the conversational reply, keeping this pipeline for analysis.
 3. Server-side mistake bank (SQLite + learner id) with spaced repetition.
-4. Real pronunciation scoring (forced alignment against the target word's phonemes).
+4. Forced-alignment phoneme scoring (e.g. a wav2vec2 phoneme model) to replace the audio model's judgement.
 5. A labelled set of 50+ learner utterances to measure correction precision/recall.

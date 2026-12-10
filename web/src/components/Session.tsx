@@ -80,6 +80,7 @@ function Header({ onPanel }: { onPanel: () => void }) {
 function Dock() {
   const phase = useUI((s) => s.phase);
   const handsFree = useUI((s) => s.handsFree);
+  const focusVoice = useUI((s) => s.focusVoice);
   const [text, setText] = useState("");
   const send = () => {
     if (!text.trim()) return;
@@ -106,6 +107,17 @@ function Dock() {
         >
           <span className="knob" />
           <span>Hands-free</span>
+        </button>
+        <button
+          type="button"
+          className={`switch ${focusVoice ? "on" : ""}`}
+          role="switch"
+          aria-checked={focusVoice}
+          onClick={() => client.setFocusVoice(!focusVoice)}
+          title="Focus on my voice: once Riya knows how loud you are, quieter voices around you (people nearby, TV) are ignored"
+        >
+          <span className="knob" />
+          <span>Only my voice</span>
         </button>
         <form
           className="compose"

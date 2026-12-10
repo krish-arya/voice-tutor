@@ -34,16 +34,16 @@ from .corrections import CorrectionDecision, SegmentPlanner, should_speak
 from .jsonstream import FieldStream
 from .llm import LLMClient, LLMError, parse_json_loose
 from .proficiency import ProficiencyTracker
-from .pronunciation import check_attempt, flag_words
+from .pronunciation import PronJudge, check_attempt, combine, flag_words, standard_ipa
 from .prompts import (LEVEL_NAMES, LEVEL_STYLE, OPENING_DIRECTIVE, OPENING_DIRECTIVE_BEGINNER, SYSTEM_PROMPT, TOPICS,
                       context_message, topic_change_directive, topic_label, warmup_opening_directive, warmup_section)
 from .schema import Correction, TutorTurn, _norm, _s
 from .session import HindiUse, MistakeRecord, ReviewItem, SessionState
 from .speaker import Speaker
 from .stt import NoSpeechError, SpeechToText, STTError
-from .stt_live import LiveSTT, Utterance
+from .stt_live import RATE, LiveSTT, Utterance
 from .summary import build_summary
-from .tts import Segment, TextToSpeech, speed_for_level
+from .tts import Segment, TextToSpeech, speed_for_level, wav_bytes
 from .turns import TurnCtx, TurnManager
 
 log = logging.getLogger(__name__)
@@ -51,8 +51,16 @@ log = logging.getLogger(__name__)
 Send = Callable[[dict], Awaitable[None]]
 SendBytes = Callable[[bytes], Awaitable[None]]
 
+# checked in this order: the more specific scenarios first ("a call about my late order" is customer care,
+# not the restaurant)
 _TOPIC_KEYWORDS = {
     "job_interview": ("interview", "job", "naukri"),
+    "doctor": ("doctor", "clinic", "hospital", "medical", "medicine", "sick", "dawai"),
+    "customer_care": ("customer care", "customer service", "complaint", "helpline", "call cent", "refund"),
+    "bank": ("bank", "atm", "loan", "upi"),
+    "office": ("office", "colleague", "manager", "meeting", "workplace", "boss"),
+    "travel": ("travel", "trip", "station", "train", "airport", "flight", "direction", "safar"),
+    "shopping": ("shop", "store", "buy", "market", "mall", "bargain", "kharid"),
     "restaurant": ("restaurant", "food", "order", "waiter", "khana", "menu"),
     "introduction": ("introduc", "myself", "about me", "parichay"),
     "everyday": ("everyday", "daily", "casual", "general", "chit"),
@@ -111,10 +119,13 @@ class Listen:
 
 class TutorEngine:
     def __init__(self, send: Send, llm: LLMClient, stt: SpeechToText, tts: TextToSpeech,
-                 settings: Settings = default_settings, send_bytes: SendBytes | None = None):
+                 settings: Settings = default_settings, send_bytes: SendBytes | None = None,
+                 judge: PronJudge | None = None):
         self._send = send
         self._send_bytes = send_bytes or (lambda b: asyncio.sleep(0))
         self.llm, self.stt, self.tts, self.s = llm, stt, tts, settings
+        self.judge = judge or PronJudge(settings)
+        self._ipa: dict[str, asyncio.Task] = {}   # word -> standard IPA lookup (pronunciation judge)
         self.live = LiveSTT(settings, stt, on_update=self._on_stt_update)
         self.turns = TurnManager()
         self.state: SessionState | None = None
@@ -211,7 +222,7 @@ class TutorEngine:
 
     def close(self) -> None:
         self.turns.cancel()
-        for t in [*self._side, self._warm_task]:
+        for t in [*self._side, self._warm_task, *self._ipa.values()]:
             if t:
                 t.cancel()
         if self.listen:
@@ -427,7 +438,17 @@ class TutorEngine:
 
     # ------------------------------------------------------------------ pronunciation spotlight
     def say_word(self, word: str) -> None:
+        self._ipa_task(word)  # the judge needs it; looked up while Riya says the word
         self._side_task(self._say_word(word))
+
+    def _ipa_task(self, word: str) -> asyncio.Task | None:
+        if not self.judge.enabled:
+            return None
+        key = _norm(word)
+        t = self._ipa.get(key)
+        if t is None or (t.done() and (t.cancelled() or not t.result())):
+            t = self._ipa[key] = asyncio.create_task(standard_ipa(self.llm, word))
+        return t
 
     async def _say_word(self, word: str) -> None:
         ev = {"type": "word_audio", "word": word}
@@ -439,18 +460,34 @@ class TutorEngine:
             ev["fallback"] = True  # browser reads it with speechSynthesis
         await self.emit(None, ev)
 
+    async def _judge_word(self, word: str, wav: bytes) -> dict | None:
+        ipa = ""
+        if t := self._ipa_task(word):
+            with contextlib.suppress(Exception):
+                ipa = await asyncio.wait_for(asyncio.shield(t), 3)
+        return await self.judge.judge(word, wav, ipa)
+
     async def _check_word(self, L: Listen) -> None:
         st = self._require_session()
         ev = {"type": "pron_result", "word": L.word}
+        # the audio model listens to the same recording while Deepgram finalises (~2.5 s vs ~0.4 s)
+        judging = asyncio.create_task(self._judge_word(L.word, wav_bytes(bytes(L.utt.pcm), RATE))) \
+            if self.judge.enabled and L.utt.pcm else None
         try:
             tr = await self.live.finalize(L.utt)
-            res = check_attempt(L.word, tr.text, tr.words)
+            res = combine(check_attempt(L.word, tr.text, tr.words), await judging if judging else None)
         except NoSpeechError:
+            if judging:
+                judging.cancel()
             res = {"ok": False, "confidence": None, "heard": "", "message": "I couldn't hear anything. Try again a bit louder."}
         except STTError as e:
+            if judging:
+                judging.cancel()
             await self.emit(None, {**ev, "error": str(e)})
             return
-        st.pron.attempt(_norm(L.word), res["ok"])
+        fix = next((f"{i['part']}: {i['tip']}" for i in res.get("issues", []) if i.get("tip")), "")
+        res.pop("opinions", None)
+        st.pron.attempt(_norm(L.word), res["ok"], res.get("score"), fix)
         await self.emit(None, {**ev, **res})
 
     # ------------------------------------------------------------------ commit point 1

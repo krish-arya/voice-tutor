@@ -16,10 +16,45 @@ export default function PronSheet() {
         <p className="pron-msg" aria-live="polite">
           {listening && <Bars />} {pron.message}
         </p>
-        {pron.confidence != null && pron.status !== "listening" && (
+        {pron.status !== "listening" && pron.status !== "checking" && (pron.score != null ? (
+          <>
+            <div className="pron-meter" title="How close it sounded to the standard word (an audio AI's judgement)">
+              <span style={{ width: `${pron.score}%` }} />
+            </div>
+            <p className="pron-score">
+              <b>{pron.score}</b>/100
+              {pron.ipa && (
+                <span className="pron-ipa">
+                  target /{pron.ipa}/{pron.heardIpa && pron.status === "bad" ? <> · you /{pron.heardIpa.replace(/^\/|\/$/g, "")}/</> : null}
+                </span>
+              )}
+            </p>
+          </>
+        ) : pron.confidence != null && (
           <div className="pron-meter" title="How sure speech recognition was">
             <span style={{ width: `${Math.round(pron.confidence * 100)}%` }} />
           </div>
+        ))}
+        {pron.status === "bad" && !!pron.issues?.length && (
+          <ul className="pron-issues">
+            {pron.issues.map((i) => (
+              <li key={i.part}>
+                <b>{i.part}</b>
+                {i.expected && i.heard && (
+                  <span className="pron-sounds">
+                    {" "}
+                    {i.expected} → you said {i.heard}
+                  </span>
+                )}
+                {i.tip && <span className="pron-tip">{i.tip}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {pron.status === "bad" && pron.tipHi && (
+          <p className="pron-tip-hi" lang="hi">
+            {pron.tipHi}
+          </p>
         )}
         <div className="sheet-actions">
           <button type="button" className="btn-ghost" onClick={() => client.hearWord()}>

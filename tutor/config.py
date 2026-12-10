@@ -77,6 +77,10 @@ class Settings:
 
     # pronunciation spotlight: words deepgram heard with less confidence than this get flagged
     pron_flag_below: float = field(default_factory=lambda: _float("PRON_FLAG_BELOW", 0.70))
+    # practising a word: an OpenAI audio-input model listens to the recording ("" = STT confidence only).
+    # gpt-audio told good from bad sounds in testing; gpt-audio-mini did not (it passed "vorld" for "world")
+    pron_model: str = field(default_factory=lambda: _env("PRON_MODEL", "gpt-audio"))
+    pron_timeout: float = field(default_factory=lambda: _float("PRON_TIMEOUT", 8))
 
     # how many past messages go to the LLM (older turns are summarised via learner facts)
     history_messages: int = 16

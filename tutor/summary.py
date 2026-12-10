@@ -141,10 +141,12 @@ def render_markdown(st: SessionState, data: dict, fb: dict) -> str:
     if words:
         lines += ["", "## Words to practise saying",
                   "_Riya wasn't sure she heard these clearly (speech-recognition confidence, a rough guide, not an exact pronunciation score)._",
-                  "", "| Word | Clarity | Practice |", "|---|---|---|"]
+                  "", "| Word | Clarity | Practice | Sound to fix |", "|---|---|---|---|"]
         for w in words:
-            done = "✅ said clearly" if w["passed"] else (f"{w['tries']} tries, keep going" if w["tries"] else "not practised yet")
-            lines.append(f"| {_cell(w['word'])} | {round(w['lowest'] * 100)}% | {done} |")
+            done = "✅ said clearly" if w["passed"] else (f"{w['tries']} {'try' if w['tries'] == 1 else 'tries'}, keep going" if w["tries"] else "not practised yet")
+            if w.get("score") is not None:
+                done += f" (best {w['score']}/100)"
+            lines.append(f"| {_cell(w['word'])} | {round(w['lowest'] * 100)}% | {done} | {_cell('' if w['passed'] else w.get('fix', ''))} |")
 
     if st.hindi_uses:
         lines += ["", "## When you switched to Hindi / Hinglish", "| You said | In English |", "|---|---|"]

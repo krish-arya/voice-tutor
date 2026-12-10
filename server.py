@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from tutor.config import settings
 from tutor.engine import TutorEngine
 from tutor.llm import LLMClient
+from tutor.pronunciation import PronJudge
 from tutor.prompts import LEVEL_NAMES, TOPICS
 from tutor.stt import SpeechToText
 from tutor.tts import TextToSpeech, speed_for_level
@@ -45,6 +46,7 @@ ORIGIN_RE = re.compile("^(?:" + "|".join(re.escape(o).replace(r"\*", "[a-z0-9-]*
 llm = LLMClient(settings)
 stt = SpeechToText(settings)
 tts = TextToSpeech(settings)
+judge = PronJudge(settings)
 
 
 @asynccontextmanager
@@ -128,7 +130,7 @@ async def ws_endpoint(ws: WebSocket):
             except (WebSocketDisconnect, RuntimeError):
                 alive = False
 
-    engine = TutorEngine(send, llm, stt, tts, settings, send_bytes=send_bytes)
+    engine = TutorEngine(send, llm, stt, tts, settings, send_bytes=send_bytes, judge=judge)
     try:
         while True:
             msg = await ws.receive()
