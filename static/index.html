@@ -39,6 +39,8 @@
     <ul class="features">
       <li><span class="ic">🎙️</span><div><b>Just talk</b><small>English, Hindi or Hinglish, all understood</small></div></li>
       <li><span class="ic">✍️</span><div><b>Smart corrections</b><small>Only what matters, explained in Hindi</small></div></li>
+      <li><span class="ic">🎯</span><div><b>Clearer pronunciation</b><small>Tap any word Asha didn't catch, hear it slowly, say it again</small></div></li>
+      <li><span class="ic">🔁</span><div><b>Remembers your mistakes</b><small>Next session starts with a quick warm-up on them</small></div></li>
       <li><span class="ic">📈</span><div><b>Grows with you</b><small>Difficulty adapts as you improve</small></div></li>
     </ul>
   </div>
@@ -49,6 +51,15 @@
 
     <div class="step"><span class="num">2</span> Your English level</div>
     <div id="levelChips" class="chips"></div>
+
+    <div id="bankCard" class="bank-card hidden">
+      <div class="bank-ic">🔁</div>
+      <div class="bank-text">
+        <b id="bankTitle"></b>
+        <small id="bankSub"></small>
+      </div>
+      <button id="bankReset" class="link-btn" type="button" title="Forget saved mistakes and words">Reset</button>
+    </div>
 
     <button id="startBtn" class="btn primary big">Start conversation <span class="arrow">→</span></button>
     <p id="setupWarn" class="warn hidden"></p>
@@ -73,6 +84,17 @@
 
     <div id="log" class="log">
       <div class="log-empty">Asha is starting the conversation…</div>
+    </div>
+
+    <div id="pronSheet" class="pron-sheet hidden" role="dialog" aria-label="Pronunciation practice">
+      <button id="pronClose" class="pron-close" aria-label="Close">×</button>
+      <div class="pron-eyebrow">🎯 Pronunciation practice</div>
+      <div id="pronWord" class="pron-word"></div>
+      <div class="pron-actions">
+        <button id="pronHear" class="btn ghost" type="button">🔊 Hear it slowly</button>
+        <button id="pronRec" class="pron-rec" type="button"><span class="dot"></span><span class="lbl">Say it</span></button>
+      </div>
+      <div id="pronResult" class="pron-result">Listen, then tap <b>Say it</b> and say just this word.</div>
     </div>
 
     <div class="dock">
@@ -152,6 +174,7 @@
         <h2>Your practice report</h2>
       </div>
     </div>
+    <section id="progress" class="progress"></section>
     <article id="summaryBody" class="report-body"></article>
     <div class="report-actions">
       <button id="downloadBtn" class="btn ghost">⬇ Download (.md)</button>

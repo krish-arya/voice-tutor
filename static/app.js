@@ -38,6 +38,13 @@ const S = {
   topic: "job_interview", level: "auto",
   topics: [],
   stats: { turns: 0, fixes: 0, hindi: 0 },
+  warm: { fixed: 0, total: 0 },  // warm-up results this session
+  recMode: null,       // "turn" | "word" while recording
+  pron: null,          // word open in the practice sheet
+  wordAudio: {},       // word -> object URL of Asha saying it slowly
+  wordPlayer: new Audio(),
+  wordTimer: null,
+  levelName: "",
   summaryMd: "",
   lat: { stt: [], llm: [], first: [] },
 };
@@ -75,6 +82,7 @@ function handle(m) {
       showView("session");
       setTopicTag(m.topic, m.topic_label);
       setLevel(m.level, m.level_name);
+      if (m.warmup) addEvent(`🔁 Warm-up · retrying ${m.warmup === 1 ? "a mistake" : m.warmup + " mistakes"} from your last session`, "warm");
       break;
     case "status":
       if (m.state === "idle") {
@@ -87,10 +95,14 @@ function handle(m) {
       }
       break;
     case "transcript":
-      addLearner(m.text);
+      addLearner(m.text, m.words, m.flags);
+      bankFlagWords(m.flags);
       S.stats.turns++; renderStats();
       break;
-    case "tutor": hideTyping(); renderTutor(m); break;
+    case "tutor": hideTyping(); renderTutor(m); if (m.correction) bankAddMistake(m.correction); break;
+    case "review_result": renderReview(m); bankReview(m); break;
+    case "word_audio": gotWordAudio(m); break;
+    case "pron_result": showPronResult(m); break;
     case "audio": enqueue({ seq: m.seq, blob: b64ToBlob(m.data, m.mime) }); break;
     case "tts_fallback": enqueue({ seq: m.seq, speech: m.text, lang: m.lang }); break;
     case "level": setLevel(m.level, m.level_name, m.score); break;
@@ -108,7 +120,7 @@ function handle(m) {
       addEvent(m.cancelled_processing ? "You interrupted · Asha dropped the answer she was preparing"
         : m.truncated ? "You interrupted · Asha stopped and only remembers what you heard" : "You interrupted", "intr");
       break;
-    case "summary": showSummary(m.markdown); break;
+    case "summary": bankRecordSession(); showSummary(m.markdown); break;
   }
 }
 
@@ -229,7 +241,7 @@ function pickMime() {
   return "";
 }
 
-async function startRecording() {
+async function startRecording(mode = "turn") {
   if (S.rec) return;
   try { await ensureMic(); }
   catch (e) { toast(`Microphone not available (${e.name}). You can type instead.`); return; }
@@ -240,15 +252,26 @@ async function startRecording() {
   rec.onstop = async () => {
     const dur = Date.now() - S.recStart;
     const blob = new Blob(S.chunks, { type: rec.mimeType || mime || "audio/webm" });
-    S.rec = null;
+    S.rec = null; S.recMode = null;
+    clearTimeout(S.wordTimer);
     $("#micBtn").classList.remove("rec");
+    $("#pronRec").classList.remove("rec");
+    if (mode === "word") { finishWordRecording(blob, dur); return; }
     if (dur < 350 || blob.size < 1500) { toast("That was too short. Keep talking a little longer."); setStatus("idle"); return; }
     submit({ type: "audio", data: await blobToB64(blob), mime: blob.type, duration_ms: dur });
     setStatus("transcribing");
   };
   S.rec = rec;
+  S.recMode = mode;
   S.recStart = Date.now();
   rec.start();
+  if (mode === "word") {
+    $("#pronRec").classList.add("rec");
+    $("#pronRec .lbl").textContent = "Stop";
+    setPronResult(`Listening… say <b>${esc(S.pron)}</b>`);
+    S.wordTimer = setTimeout(stopRecording, 3500);  // one word never needs longer
+    return;
+  }
   $("#micBtn").classList.add("rec");
   setStatus("listening");
 }
@@ -257,6 +280,7 @@ function stopRecording() { if (S.rec && S.rec.state !== "inactive") S.rec.stop()
 
 async function micClick() {
   if (S.rec) { stopRecording(); return; }
+  if (S.pron) closePron();
   if (tutorBusy()) interrupt();
   await startRecording();
 }
@@ -269,11 +293,11 @@ async function setHandsFree(on) {
   S.vad = new VAD(S.stream, {
     isTutorSpeaking: () => S.playing,
     onSpeechStart: async () => {
-      if (S.rec) return;
+      if (S.rec || S.pron) return;    // practice sheet open: the learner is drilling a word
       if (tutorBusy()) interrupt();
       await startRecording();
     },
-    onSpeechEnd: () => stopRecording(),
+    onSpeechEnd: () => { if (S.recMode === "turn") stopRecording(); },
   });
   $("#micHint").textContent = "Just talk · you can talk over Asha";
   toast("Hands-free on. Just start talking.");
@@ -289,10 +313,31 @@ function append(el) {
   return el;
 }
 
-function addLearner(text) {
+function addLearner(text, words, flags) {
   const d = document.createElement("div");
   d.className = "msg learner";
-  d.textContent = text;
+  if (words?.length && flags?.length) {
+    const byIndex = new Map(flags.map((f) => [f.index, f]));
+    words.forEach((w, i) => {
+      if (i) d.append(" ");
+      const f = byIndex.get(i);
+      if (!f) { d.append(w); return; }
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pw";
+      b.dataset.key = f.key;
+      b.textContent = w;
+      b.title = `Asha heard this word only ${Math.round(f.confidence * 100)}% clearly. Tap to practise it.`;
+      b.onclick = () => openPron(f.key);
+      d.append(b);
+    });
+    const hint = document.createElement("span");
+    hint.className = "pw-hint";
+    hint.textContent = flags.length === 1 ? "🎯 Asha wasn't sure about 1 word. Tap it to practise" : `🎯 Asha wasn't sure about ${flags.length} words. Tap to practise`;
+    d.append(hint);
+  } else {
+    d.textContent = text;
+  }
   append(d);
 }
 
@@ -338,6 +383,217 @@ function renderTutor(m) {
   append(d);
 }
 
+function renderReview(m) {
+  S.warm.total++; if (m.fixed) S.warm.fixed++;
+  const d = document.createElement("div");
+  d.className = `review ${m.fixed ? "ok" : "again"}`;
+  d.innerHTML =
+    `<div class="rv-head">${m.fixed ? "✅ Fixed from last time" : "🔁 Not quite yet, keep practising"}</div>` +
+    `<div class="c-row"><s>${esc(m.said)}</s><span>→</span><span class="better">${esc(m.corrected)}</span></div>` +
+    `<small>${m.fixed ? "Removed from your mistake bank 🎉" : "It stays in your mistake bank for next time"}</small>`;
+  append(d);
+}
+
+// ---------------------------------------------------------------- pronunciation spotlight
+function openPron(key) {
+  S.pron = key;
+  $("#pronWord").textContent = key;
+  $("#pronRec .lbl").textContent = "Say it";
+  setPronResult("Listen, then tap <b>Say it</b> and say just this word.");
+  $("#pronSheet").classList.remove("hidden");
+  const log = $("#log"); log.scrollTop = log.scrollHeight;  // the sheet takes space from the log
+  hearWord();
+}
+
+function closePron() {
+  if (S.recMode === "word") { S.rec.onstop = null; S.rec.stop(); S.rec = null; S.recMode = null; }
+  clearTimeout(S.wordTimer);
+  $("#pronRec").classList.remove("rec");
+  S.wordPlayer.pause();
+  S.pron = null;
+  $("#pronSheet").classList.add("hidden");
+}
+
+function hearWord() {
+  if (!S.pron) return;
+  if (S.playing) interrupt();      // don't talk over Asha
+  const url = S.wordAudio[S.pron];
+  if (url) { S.wordPlayer.src = url; S.wordPlayer.play().catch(() => {}); return; }
+  send({ type: "say_word", word: S.pron });
+}
+
+function gotWordAudio(m) {
+  if (m.data) S.wordAudio[m.word] = URL.createObjectURL(b64ToBlob(m.data, m.mime));
+  if (m.word !== S.pron) return;
+  if (m.data) { S.wordPlayer.src = S.wordAudio[m.word]; S.wordPlayer.play().catch(() => {}); return; }
+  const u = new SpeechSynthesisUtterance(`${m.word}. ${m.word}.`);
+  u.lang = "en-IN"; u.rate = 0.7;
+  speechSynthesis.speak(u);
+}
+
+async function pronRecClick() {
+  if (S.recMode === "word") { stopRecording(); return; }
+  if (S.rec) return;
+  if (S.playing) interrupt();
+  S.wordPlayer.pause();
+  await startRecording("word");
+}
+
+async function finishWordRecording(blob, dur) {
+  $("#pronRec .lbl").textContent = "Say it";
+  if (!S.pron) return;
+  if (dur < 350 || blob.size < 1500) { setPronResult("That was too short. Hold on a moment longer."); return; }
+  setPronResult("Checking…");
+  send({ type: "pron_check", word: S.pron, data: await blobToB64(blob), mime: blob.type, duration_ms: dur });
+}
+
+function showPronResult(m) {
+  if (m.word !== S.pron) return;
+  if (m.error) { setPronResult(`Couldn't check that (${esc(m.error)}).`, "bad"); return; }
+  if (m.ok) {
+    const pct = m.confidence != null ? ` <span class="pct">${Math.round(m.confidence * 100)}% clear</span>` : "";
+    setPronResult(`✓ Clear! Asha heard <b>${esc(m.word)}</b>.${pct}`, "good");
+    document.querySelectorAll(`.pw[data-key="${CSS.escape(m.word)}"]`).forEach((b) => b.classList.add("ok"));
+    bankWordPassed(m.word);
+  } else if (m.message) {
+    setPronResult(esc(m.message), "bad");
+  } else {
+    setPronResult(m.heard ? `Asha heard “${esc(m.heard)}”. Listen once more and try again.` : "Not clear yet. Listen once more and try again.", "bad");
+  }
+}
+
+function setPronResult(html, cls = "") {
+  const r = $("#pronResult");
+  r.className = `pron-result ${cls}`;
+  r.innerHTML = html;
+}
+
+// ---------------------------------------------------------------- mistake bank (this browser only)
+// Corrections and unclear words are saved as they happen, so closing the tab mid-session loses nothing.
+// The next session sends the top unfixed mistakes to the server, which opens with a warm-up on them.
+const BANK_KEY = "asha.bank.v1";
+const normTxt = (t) => String(t || "").toLowerCase().replace(/[^\w\s']/g, " ").replace(/\s+/g, " ").trim();
+
+function bankLoad() {
+  try {
+    const b = JSON.parse(localStorage.getItem(BANK_KEY) || "{}");
+    return { mistakes: b.mistakes || [], words: b.words || [], sessions: b.sessions || [] };
+  } catch { return { mistakes: [], words: [], sessions: [] }; }
+}
+function bankSave(b) { try { localStorage.setItem(BANK_KEY, JSON.stringify(b)); } catch { /* storage full / disabled */ } }
+
+function hashId(t) {
+  let h = 5381;
+  for (const ch of t) h = ((h << 5) + h + ch.charCodeAt(0)) | 0;
+  return "m" + (h >>> 0).toString(36);
+}
+
+function bankAddMistake(c) {
+  const b = bankLoad();
+  const id = hashId(normTxt(c.original) + "|" + normTxt(c.corrected));
+  const old = b.mistakes.find((x) => x.id === id);
+  if (old) { old.count++; old.fixed = false; old.date = Date.now(); }
+  else b.mistakes.push({ id, said: c.original, corrected: c.corrected, explanation_hi: c.explanation_hi, kind: c.kind,
+    severity: c.severity, topic: S.topic, date: Date.now(), count: 1, tries: 0, fixed: false });
+  // keep it small: drop the oldest fixed ones first, then the oldest overall
+  b.mistakes.sort((x, y) => (x.fixed - y.fixed) || (y.date - x.date));
+  b.mistakes = b.mistakes.slice(0, 60);
+  bankSave(b);
+}
+
+function bankReview(m) {
+  const b = bankLoad();
+  const it = b.mistakes.find((x) => x.id === m.id);
+  if (it) { it.tries++; if (m.fixed) { it.fixed = true; it.fixedAt = Date.now(); } }
+  bankSave(b);
+}
+
+function bankFlagWords(flags) {
+  if (!flags?.length) return;
+  const b = bankLoad();
+  for (const f of flags) {
+    const w = b.words.find((x) => x.word === f.key);
+    if (w) { w.lowest = Math.min(w.lowest, f.confidence); w.passed = false; }
+    else b.words.push({ word: f.key, lowest: f.confidence, passed: false, date: Date.now() });
+  }
+  b.words = b.words.slice(-80);
+  bankSave(b);
+}
+
+function bankWordPassed(word) {
+  const b = bankLoad();
+  const w = b.words.find((x) => x.word === word);
+  if (w) w.passed = true;
+  bankSave(b);
+}
+
+function reviewPicks() {          // up to 2 unfixed mistakes: serious ones first, then the most recent
+  return bankLoad().mistakes.filter((m) => !m.fixed)
+    .sort((a, b) => ((b.severity === "major") - (a.severity === "major")) || (b.date - a.date))
+    .slice(0, 2)
+    .map(({ id, said, corrected, explanation_hi }) => ({ id, said, corrected, explanation_hi }));
+}
+
+function bankRecordSession() {
+  const b = bankLoad();
+  b.sessions.push({ date: Date.now(), turns: S.stats.turns, mistakes: S.stats.fixes, warmFixed: S.warm.fixed,
+    warmTotal: S.warm.total, level: S.levelName, topic: S.topic });
+  b.sessions = b.sessions.slice(-30);
+  bankSave(b);
+}
+
+function renderBankCard() {
+  const b = bankLoad();
+  const todo = b.mistakes.filter((m) => !m.fixed).length;
+  const fixed = b.mistakes.filter((m) => m.fixed).length;
+  const words = b.words.filter((w) => !w.passed).length;
+  const card = $("#bankCard");
+  if (!b.mistakes.length && !b.words.length && !b.sessions.length) { card.classList.add("hidden"); return; }
+  card.classList.remove("hidden");
+  $("#bankTitle").textContent = todo
+    ? `Warm-up ready: ${Math.min(2, todo)} mistake${Math.min(2, todo) > 1 ? "s" : ""} from last time`
+    : "Your mistake bank is clear 🎉";
+  const bits = [`${b.sessions.length} session${b.sessions.length === 1 ? "" : "s"}`, `${fixed} fixed`, `${todo} to practise`];
+  if (words) bits.push(`${words} word${words > 1 ? "s" : ""} to say clearly`);
+  $("#bankSub").textContent = bits.join(" · ");
+}
+
+// Single-series bar chart: corrections per session, today highlighted. Plain HTML so it inherits the theme.
+function renderProgress() {
+  const b = bankLoad();
+  const box = $("#progress");
+  const sessions = b.sessions.slice(-8);
+  const fixedAll = b.mistakes.filter((m) => m.fixed).length;
+  const todo = b.mistakes.filter((m) => !m.fixed).length;
+  const clearWords = b.words.filter((w) => w.passed).length;
+  const tiles = [
+    [S.warm.total ? `${S.warm.fixed}/${S.warm.total}` : "–", "fixed from last time"],
+    [fixedAll, "mistakes fixed so far"],
+    [todo, "still in your bank"],
+    [clearWords, "words now said clearly"],
+  ].map(([v, l]) => `<div class="tile"><b>${v}</b><small>${l}</small></div>`).join("");
+
+  let chart = "";
+  if (sessions.length >= 2) {
+    const max = Math.max(1, ...sessions.map((s) => s.mistakes));
+    const cols = sessions.map((s, i) => {
+      const last = i === sessions.length - 1;
+      const day = last ? "Today" : new Date(s.date).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+      const h = Math.max(3, Math.round((s.mistakes / max) * 100));
+      const tip = `${day}: ${s.mistakes} correction${s.mistakes === 1 ? "" : "s"} in ${s.turns} turn${s.turns === 1 ? "" : "s"}`;
+      return `<div class="col${last ? " now" : ""}" tabindex="0" data-tip="${esc(tip)}" aria-label="${esc(tip)}">` +
+        `${last ? `<span class="val">${s.mistakes}</span>` : ""}<span class="bar" style="height:${h}%"></span><span class="x">${esc(day)}</span></div>`;
+    }).join("");
+    const prev = sessions[sessions.length - 2].mistakes, now = sessions[sessions.length - 1].mistakes;
+    const trend = now < prev ? `Down from ${prev} last time. Nice progress!` : now > prev ? `Up from ${prev} last time. Longer talks find more to fix, and that's fine.` : `Same as last time (${prev}).`;
+    chart = `<div class="chart"><div class="chart-title">Corrections per session <span class="muted">${esc(trend)}</span></div>` +
+      `<div class="plot" role="img" aria-label="Corrections per session">${cols}</div></div>`;
+  } else {
+    chart = `<p class="first-note">📌 Your first session is saved in this browser. Next time, Asha opens with a quick warm-up on these mistakes, and this report starts tracking your progress.</p>`;
+  }
+  box.innerHTML = `<div class="tiles">${tiles}</div>${chart}`;
+}
+
 function renderLevelChange(m) {
   const up = m.new > m.old;
   const d = document.createElement("div");
@@ -368,6 +624,7 @@ function renderStats() {
 }
 
 function setLevel(level, name, score) {
+  S.levelName = name;
   $("#levelName").textContent = name;
   document.querySelectorAll("#levelSteps span").forEach((el) => {
     const l = Number(el.dataset.l);
@@ -412,6 +669,8 @@ function showSummary(md) {
   S.summaryMd = md;
   stopPlayback();
   setHandsFree(false); $("#handsFree").checked = false;
+  if (S.pron) closePron();
+  renderProgress();
   $("#summaryBody").innerHTML = window.marked ? marked.parse(md) : `<pre>${esc(md)}</pre>`;
   showView("summary");
   setStatus("idle", "Session ended");
@@ -457,6 +716,8 @@ function resetSession() {
   $("#log").innerHTML = '<div class="log-empty">Asha is starting the conversation…</div>';
   $("#facts").innerHTML = '<span class="muted small">Tell her about yourself…</span>';
   S.stats = { turns: 0, fixes: 0, hindi: 0 };
+  S.warm = { fixed: 0, total: 0 };
+  if (S.pron) closePron();
   S.lat = { stt: [], llm: [], first: [] };
   renderStats();
   for (const id of ["#lat-stt", "#lat-llm", "#lat-first"]) $(id).textContent = "–";
@@ -491,6 +752,7 @@ async function init() {
     if (!cfg.stt_ready) warn.push("No speech-to-text key (DEEPGRAM_API_KEY / GROQ_API_KEY). Typing only.");
     if (warn.length) { $("#setupWarn").textContent = warn.join(" "); $("#setupWarn").classList.remove("hidden"); }
   }
+  renderBankCard();
   connect();
   meterLoop();
 
@@ -500,7 +762,15 @@ async function init() {
     resetSession();
     ensureMic().catch(() => toast("Microphone blocked. You can still type."));
     $("#topicSwitch").value = S.topic;
-    submit({ type: "start", topic: S.topic, level: S.level });
+    submit({ type: "start", topic: S.topic, level: S.level, review: reviewPicks() });
+  };
+  $("#pronClose").onclick = closePron;
+  $("#pronHear").onclick = hearWord;
+  $("#pronRec").onclick = pronRecClick;
+  $("#bankReset").onclick = () => {
+    if (!confirm("Forget all saved mistakes, words and past sessions in this browser?")) return;
+    localStorage.removeItem(BANK_KEY);
+    renderBankCard();
   };
   $("#micBtn").onclick = micClick;
   $("#handsFree").onchange = (e) => setHandsFree(e.target.checked);
@@ -518,7 +788,7 @@ async function init() {
   };
   $("#topicBtn").onclick = () => { if (tutorBusy()) interrupt(); submit({ type: "change_topic", topic: $("#topicSwitch").value }); };
   $("#endBtn").onclick = () => { if (tutorBusy()) interrupt(); setStatus("summarising"); submit({ type: "end" }); };
-  $("#restartBtn").onclick = () => showView("setup");
+  $("#restartBtn").onclick = () => { renderBankCard(); showView("setup"); };
   $("#downloadBtn").onclick = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([S.summaryMd], { type: "text/markdown" }));
@@ -528,8 +798,10 @@ async function init() {
   document.addEventListener("keydown", (e) => {   // space = push to talk toggle
     const tag = document.activeElement?.tagName;
     if (e.code === "Space" && !["INPUT", "SELECT", "BUTTON", "TEXTAREA"].includes(tag) && document.body.dataset.view === "session") {
-      e.preventDefault(); micClick();
+      e.preventDefault();
+      if (S.pron) pronRecClick(); else micClick();
     }
+    if (e.code === "Escape" && S.pron) closePron();
   });
 }
 
