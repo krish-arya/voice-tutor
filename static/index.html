@@ -4,81 +4,163 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Asha · Spoken English Tutor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+Devanagari:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
   <script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js" defer></script>
 </head>
-<body>
-<header>
-  <h1>Asha <span>spoken English tutor · बोलो, सीखो</span></h1>
-  <div id="status" class="pill">offline</div>
+<body data-view="setup">
+<div class="backdrop" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+      <circle cx="20" cy="20" r="18" fill="url(#lg)"/>
+      <path d="M12 22c2.5 3.5 13.5 3.5 16 0" stroke="#fff" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+      <circle cx="15" cy="16" r="1.8" fill="#fff"/><circle cx="25" cy="16" r="1.8" fill="#fff"/>
+      <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f08c3c"/><stop offset="1" stop-color="#d9480f"/></linearGradient></defs>
+    </svg>
+    <div>
+      <div class="brand-name">Asha</div>
+      <div class="brand-sub">Spoken English tutor · <span class="hi-text">बोलिए, सीखिए</span></div>
+    </div>
+  </div>
+  <div id="status" class="status"><span class="dot"></span><span class="label">connecting…</span></div>
 </header>
 
-<section id="setup" class="card">
-  <h2>Start a practice session</h2>
-  <label>Topic
-    <select id="topic"></select>
-  </label>
-  <label>Your English level
-    <select id="level">
-      <option value="auto">Not sure, let Asha figure it out</option>
-    </select>
-  </label>
-  <button id="startBtn" class="primary">Start speaking</button>
-  <p id="setupWarn" class="warn hidden"></p>
-  <p class="hint">Allow microphone access when asked. Speak English, Hindi or Hinglish, whatever comes naturally.</p>
+<!-- ============================ SETUP ============================ -->
+<section id="setup" class="view setup">
+  <div class="hero">
+    <p class="eyebrow">Practise speaking, not just reading</p>
+    <h1>Speak English with confidence.<br><em>Hindi is welcome too.</em></h1>
+    <p class="lede">Asha is a patient speaking partner. Talk to her like a real person. She keeps the conversation going,
+      gently fixes the mistakes that matter, and explains in <span class="hi-text">हिंदी</span> whenever you get stuck.</p>
+    <ul class="features">
+      <li><span class="ic">🎙️</span><div><b>Just talk</b><small>English, Hindi or Hinglish, all understood</small></div></li>
+      <li><span class="ic">✍️</span><div><b>Smart corrections</b><small>Only what matters, explained in Hindi</small></div></li>
+      <li><span class="ic">📈</span><div><b>Grows with you</b><small>Difficulty adapts as you improve</small></div></li>
+    </ul>
+  </div>
+
+  <div class="setup-card glass">
+    <div class="step"><span class="num">1</span> Choose a situation</div>
+    <div id="topicCards" class="topic-grid"></div>
+
+    <div class="step"><span class="num">2</span> Your English level</div>
+    <div id="levelChips" class="chips"></div>
+
+    <button id="startBtn" class="btn primary big">Start conversation <span class="arrow">→</span></button>
+    <p id="setupWarn" class="warn hidden"></p>
+    <p class="fine">Asha will ask for microphone access. Works best in Chrome or Edge, with headphones.</p>
+  </div>
 </section>
 
-<main id="session" class="hidden">
-  <section class="convo">
-    <div id="log"></div>
+<!-- ============================ SESSION ============================ -->
+<main id="session" class="view session hidden">
+  <section class="stage glass">
+    <div class="stage-head">
+      <div id="orb" class="orb idle" aria-hidden="true">
+        <span class="ring r3"></span><span class="ring r2"></span><span class="ring r1"></span>
+        <span class="core"></span>
+        <span class="bars"><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+      <div class="who">
+        <div class="who-name">Asha <span id="topicTag" class="tag"></span></div>
+        <div id="stateText" class="who-state">Getting ready…</div>
+      </div>
+    </div>
 
-    <div id="controls">
-      <button id="micBtn" class="mic" title="Click to talk, click again to send (or press Space)">🎤</button>
-      <div class="ctl-col">
-        <div class="row">
-          <label class="toggle"><input type="checkbox" id="handsFree"> Hands-free (talk any time, even over Asha)</label>
-        </div>
-        <div class="row">
-          <input id="textInput" placeholder="…or type here and press Enter" autocomplete="off">
-          <button id="hindiBtn" title="Ask Asha to explain in Hindi">हिंदी में समझाओ</button>
-        </div>
-        <div class="row">
-          <select id="topicSwitch"></select>
-          <button id="topicBtn">Change topic</button>
-          <button id="endBtn" class="danger">End session &amp; get summary</button>
-        </div>
+    <div id="log" class="log">
+      <div class="log-empty">Asha is starting the conversation…</div>
+    </div>
+
+    <div class="dock">
+      <div class="dock-top">
+        <button id="hindiBtn" class="pill-btn hi-text" title="Ask Asha to explain in Hindi">🙋 हिंदी में समझाओ</button>
+        <form id="textForm" class="text-field" autocomplete="off">
+          <input id="textInput" placeholder="Prefer typing? Write here and press Enter…">
+          <button type="submit" class="send" title="Send" aria-label="Send">
+            <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z" fill="currentColor"/></svg>
+          </button>
+        </form>
+      </div>
+      <div class="dock-main">
+        <label class="switch" title="Talk any time, even over Asha, without pressing anything">
+          <input type="checkbox" id="handsFree"><span class="track"><span class="knob"></span></span>
+          <span>Hands-free</span>
+        </label>
+        <button id="micBtn" class="mic" aria-label="Talk">
+          <span class="mic-level"></span>
+          <svg viewBox="0 0 24 24" class="mic-ic"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2z" fill="currentColor"/></svg>
+          <svg viewBox="0 0 24 24" class="stop-ic"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>
+        </button>
+        <div id="micHint" class="mic-hint">Tap the mic or press <kbd>Space</kbd></div>
       </div>
     </div>
   </section>
 
-  <aside>
-    <div class="card">
-      <h3>Your level <small>(live estimate)</small></h3>
-      <div id="levelName">–</div>
-      <div class="bar"><div id="levelBar"></div></div>
-      <small id="levelHint"></small>
+  <aside class="sidebar">
+    <div class="card glass">
+      <div class="card-title">Your level <span class="muted">live estimate</span></div>
+      <div id="levelName" class="level-name">–</div>
+      <div id="levelSteps" class="steps">
+        <span data-l="1">A1</span><span data-l="2">A2</span><span data-l="3">B1</span><span data-l="4">B2</span><span data-l="5">C1</span>
+      </div>
+      <div id="levelHint" class="muted small"></div>
     </div>
-    <div class="card">
-      <h3>What Asha remembers</h3>
-      <ul id="facts"><li class="muted">nothing yet</li></ul>
+
+    <div class="card glass stats">
+      <div><b id="statTurns">0</b><small>turns</small></div>
+      <div><b id="statFixes">0</b><small>corrections</small></div>
+      <div><b id="statHindi">0</b><small>Hindi switches</small></div>
     </div>
-    <div class="card">
-      <h3>Latency <small>(last / avg)</small></h3>
-      <table id="latency">
-        <tr><td>Speech→text</td><td id="lat-stt">–</td></tr>
-        <tr><td>LLM</td><td id="lat-llm">–</td></tr>
-        <tr><td>First audio</td><td id="lat-first">–</td></tr>
-      </table>
+
+    <div class="card glass">
+      <div class="card-title">Asha remembers</div>
+      <div id="facts" class="facts"><span class="muted small">Tell her about yourself…</span></div>
     </div>
+
+    <div class="card glass">
+      <div class="card-title">Change situation</div>
+      <div class="row">
+        <select id="topicSwitch"></select>
+        <button id="topicBtn" class="btn ghost">Switch</button>
+      </div>
+    </div>
+
+    <div class="card glass">
+      <div class="card-title">Response time <span class="muted">last · avg</span></div>
+      <dl class="latency">
+        <dt>Speech → text</dt><dd id="lat-stt">–</dd>
+        <dt>Thinking</dt><dd id="lat-llm">–</dd>
+        <dt>First words</dt><dd id="lat-first">–</dd>
+      </dl>
+    </div>
+
+    <button id="endBtn" class="btn danger wide">End session &amp; see my report</button>
   </aside>
 </main>
 
-<section id="summary" class="card hidden">
-  <div id="summaryBody"></div>
-  <button id="downloadBtn">Download summary (.md)</button>
-  <button id="restartBtn" class="primary">New session</button>
+<!-- ============================ SUMMARY ============================ -->
+<section id="summary" class="view summary hidden">
+  <div class="report glass">
+    <div class="report-head">
+      <div class="medal">🏅</div>
+      <div>
+        <p class="eyebrow">Session complete</p>
+        <h2>Your practice report</h2>
+      </div>
+    </div>
+    <article id="summaryBody" class="report-body"></article>
+    <div class="report-actions">
+      <button id="downloadBtn" class="btn ghost">⬇ Download (.md)</button>
+      <button id="restartBtn" class="btn primary">Practise again →</button>
+    </div>
+  </div>
 </section>
 
+<div id="toast" class="toast hidden"></div>
 <audio id="player"></audio>
 <script src="/static/vad.js"></script>
 <script src="/static/app.js"></script>
