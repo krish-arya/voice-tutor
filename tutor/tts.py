@@ -11,6 +11,7 @@ the rest are still being synthesised.
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass
 
 import edge_tts
@@ -22,6 +23,7 @@ log = logging.getLogger(__name__)
 
 DEVANAGARI = re.compile(r"[ऀ-ॿ]")
 DEEPGRAM_SPEAK_URL = "https://api.deepgram.com/v1/speak"
+EDGE_COOLDOWN_S = 60  # after edge fails, send English to deepgram first for a while
 
 
 class TTSError(Exception):
@@ -65,19 +67,36 @@ class TextToSpeech:
     def __init__(self, settings: Settings, http: httpx.AsyncClient | None = None):
         self.s = settings
         self._http = http or httpx.AsyncClient(timeout=settings.tts_timeout)
+        self._edge_down_until = 0.0
 
     async def synthesize(self, seg: Segment, rate: str = "+0%") -> bytes:
-        """Returns mp3 bytes. Raises TTSError if every option failed."""
+        """Returns mp3 bytes. Raises TTSError if every option failed.
+
+        English: the configured provider first, then the other one (if Deepgram is configured).
+        Hindi: edge only (Aura has no Hindi voice); the browser's own voice is the last resort.
+        """
         if not seg.text.strip():
             raise TTSError("empty text")
-        if not seg.is_hindi and self.s.tts_english_provider == "deepgram" and self.s.deepgram_api_key:
+        chain = [("edge", lambda: self._edge_retrying(seg, rate))]
+        if not seg.is_hindi and self.s.deepgram_api_key:
+            dg = ("deepgram", lambda: asyncio.wait_for(self._deepgram(seg.text), timeout=self.s.tts_timeout))
+            prefer_dg = self.s.tts_english_provider == "deepgram" or time.monotonic() < self._edge_down_until
+            chain = [dg, *chain] if prefer_dg else [*chain, dg]
+
+        last: Exception | None = None
+        for name, fn in chain:
             try:
-                return await asyncio.wait_for(self._deepgram(seg.text), timeout=self.s.tts_timeout)
+                return await fn()
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                log.warning("deepgram tts failed, falling back to edge: %r", e)
+                last = e
+                log.warning("%s tts failed: %r", name, e)
+                if name == "edge":  # circuit breaker: don't pay edge's retries on every sentence
+                    self._edge_down_until = time.monotonic() + EDGE_COOLDOWN_S
+        raise TTSError(f"tts failed: {type(last).__name__}") from last
 
+    async def _edge_retrying(self, seg: Segment, rate: str) -> bytes:
         voice = self.s.tts_voice_hi if seg.is_hindi else self.s.tts_voice_en
         last: Exception | None = None
         for attempt in range(3):  # edge's websocket sometimes resets on connect, retrying usually works
@@ -88,8 +107,9 @@ class TextToSpeech:
             except Exception as e:
                 last = e
                 log.warning("edge tts attempt %d failed: %r", attempt + 1, e)
-                await asyncio.sleep(0.25 * (attempt + 1))
-        raise TTSError(f"tts failed: {type(last).__name__}") from last
+                if attempt < 2:
+                    await asyncio.sleep(0.25 * (attempt + 1))
+        raise TTSError(f"edge failed: {type(last).__name__}") from last
 
     async def _edge(self, text: str, voice: str, rate: str) -> bytes:
         buf = bytearray()
