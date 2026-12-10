@@ -40,16 +40,16 @@ export function Waterfall({ m }: { m: Metrics }) {
         ))}
       </div>
       <p className="wf-axis">
-        From when you stopped talking. Asha's voice started at <b>{fmt(felt(m))}</b>
+        From when you stopped talking. Riya's voice started at <b>{fmt(felt(m))}</b>
       </p>
     </div>
   );
 }
 
-/** One bar per turn: time to Asha's first sound. Single series, so the title names it (no legend). */
+/** One bar per turn: time to Riya's first sound. Single series, so the title names it (no legend). */
 export function TurnBars({ metrics }: { metrics: Metrics[] }) {
   const [hover, setHover] = useState<number | null>(null);
-  // only the learner's own turns (felt_ms is measured from their last word), not Asha's greeting
+  // only the learner's own turns (felt_ms is measured from their last word), not Riya's greeting
   const data = metrics.filter((m) => m.felt_ms != null).slice(-14);
   if (data.length < 2) return null;
   const max = Math.max(...data.map((m) => m.felt_ms!), 1500);

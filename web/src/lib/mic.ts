@@ -36,7 +36,7 @@ export class Vad {
     this.above = this.below = 0;
   }
 
-  /** tutorSpeaking: raise the bar so leftover echo of Asha's voice doesn't count as the learner. */
+  /** tutorSpeaking: raise the bar so leftover echo of Riya's voice doesn't count as the learner. */
   process(rms: number, tutorSpeaking: boolean): VadEvent | null {
     if (this.calibrating > 0) {
       this.calibrating--;

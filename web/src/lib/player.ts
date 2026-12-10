@@ -1,4 +1,4 @@
-// Gapless playback of Asha's streamed voice.
+// Gapless playback of Riya's streamed voice.
 //
 // The server sends each sentence ("segment") as a stream of raw PCM chunks (s16le, 24 kHz). Chunks are
 // scheduled back-to-back on the Web Audio clock the moment they arrive, so the first syllable plays
@@ -99,7 +99,7 @@ export class Player {
     return this.busy || this.ctx.currentTime < this.nextTime - 0.01 || this.segs.has(this.cur);
   }
 
-  /** Smoothed output level 0..1 (drives the orb while Asha speaks). */
+  /** Smoothed output level 0..1 (drives the orb while Riya speaks). */
   get outputLevel(): number {
     this.analyser.getFloatTimeDomainData(this.buf);
     let sum = 0;

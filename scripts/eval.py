@@ -36,7 +36,7 @@ from tutor.tts import AudioChunk, TextToSpeech  # noqa: E402
 
 DEV = re.compile(r"[\u0900-\u097F]")
 OUT = Path(__file__).resolve().parents[1] / "eval"
-CACHE = Path(tempfile.gettempdir()) / "asha-eval-voices"
+CACHE = Path(tempfile.gettempdir()) / "tutor-eval-voices"
 FRAME = 640  # 20 ms of 16 kHz s16le, what the browser worklet sends
 SILENCE = bytes(FRAME)
 
@@ -104,7 +104,7 @@ CASES = [
 
 # ---------------------------------------------------------------------------------------------- learner voice
 async def learner_pcm(oa: AsyncOpenAI, text: str) -> bytes:
-    """16 kHz mono s16le of an Indian learner saying `text` (a different voice from Asha). Cached on disk."""
+    """16 kHz mono s16le of an Indian learner saying `text` (a different voice from Riya). Cached on disk."""
     CACHE.mkdir(exist_ok=True)
     f = CACHE / (hashlib.sha1(text.encode()).hexdigest()[:16] + ".pcm")
     if f.exists():
@@ -266,7 +266,7 @@ async def interrupt_processing(eng: TutorEngine, h: Harness, seq: int) -> dict:
 
 
 async def barge_in(eng: TutorEngine, h: Harness, seq: int) -> dict:
-    """The learner talks over Asha: she stops, and her history only keeps what was actually heard."""
+    """The learner talks over Riya: she stops, and her history only keeps what was actually heard."""
     start = len(h.sink)
     eng.submit_text("Can you tell me about three popular dishes on your menu, with a little detail on each?", client_seq=seq)
     tid = eng.turns.current
@@ -286,7 +286,7 @@ async def barge_in(eng: TutorEngine, h: Harness, seq: int) -> dict:
     note = (f"played={played}; ack={flags}; events after stop={len(after)}; "
             f"history now: {(last.content if last else '')[:120]!r}")
     print(f"[{'PASS' if ok else 'FAIL'}] barge-in while speaking\n   {note}\n")
-    return {"id": "barge_in", "category": "Learner talks over Asha", "ok": ok, "said": "(talks over the answer)",
+    return {"id": "barge_in", "category": "Learner talks over Riya", "ok": ok, "said": "(talks over the answer)",
             "heard": "", "note": note, "errors": [], "tutor": {}, "metrics": {}, "level": eng.state.level}
 
 

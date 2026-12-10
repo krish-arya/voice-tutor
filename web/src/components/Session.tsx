@@ -12,8 +12,8 @@ const STATUS: Record<Phase, (hf: boolean) => string> = {
   offline: () => "Offline",
   idle: (hf) => (hf ? "Your turn. Just start talking" : "Tap the button (or Space) and talk"),
   listening: (hf) => (hf ? "Listening… pause when you're done" : "Listening… tap again when you're done"),
-  thinking: () => "Asha is thinking…",
-  speaking: (hf) => (hf ? "Asha is speaking. Talk anytime to interrupt" : "Asha is speaking. Tap to interrupt"),
+  thinking: () => "Riya is thinking…",
+  speaking: (hf) => (hf ? "Riya is speaking. Talk anytime to interrupt" : "Riya is speaking. Tap to interrupt"),
   summarising: () => "Writing your session report…",
 };
 
@@ -40,7 +40,7 @@ function Header({ onPanel }: { onPanel: () => void }) {
     <header className="s-head">
       <div className="brand">
         <span className="brand-mark" aria-hidden />
-        <span className="brand-name">Asha</span>
+        <span className="brand-name">Riya</span>
         <span className={`dot ${connected ? "ok" : "bad"}`} title={connected ? "Connected" : "Offline"} />
       </div>
       <label className="topic-select">
@@ -56,7 +56,7 @@ function Header({ onPanel }: { onPanel: () => void }) {
       <div className="head-right">
         {session.levelName && <span className="pill">{session.levelName}</span>}
         {lastFelt != null && (
-          <span className={`pill lat ${lastFelt < 1500 ? "fast" : lastFelt < 2500 ? "ok" : "slow"}`} title="Time from when you stopped talking to Asha's first sound">
+          <span className={`pill lat ${lastFelt < 1500 ? "fast" : lastFelt < 2500 ? "ok" : "slow"}`} title="Time from when you stopped talking to Riya's first sound">
             ⚡ {fmt(lastFelt)}
           </span>
         )}
@@ -98,7 +98,7 @@ function Dock() {
           role="switch"
           aria-checked={handsFree}
           onClick={() => client.setHandsFree(!handsFree)}
-          title="Hands-free: Asha notices when you start and stop talking"
+          title="Hands-free: Riya notices when you start and stop talking"
         >
           <span className="knob" />
           <span>Hands-free</span>
@@ -117,7 +117,7 @@ function Dock() {
             </svg>
           </button>
         </form>
-        <button type="button" className="btn-ghost hindi" onClick={() => client.askHindi()} disabled={busy} title="Ask Asha to explain in Hindi" lang="hi">
+        <button type="button" className="btn-ghost hindi" onClick={() => client.askHindi()} disabled={busy} title="Ask Riya to explain in Hindi" lang="hi">
           हिंदी में समझाओ
         </button>
       </div>
@@ -177,7 +177,7 @@ function Sidebar({ onClose }: { onClose: () => void }) {
       </section>
 
       <section className="side-card">
-        <h3>Asha remembers</h3>
+        <h3>Riya remembers</h3>
         {facts.length ? (
           <ul className="facts">
             {facts.map(([k, v]) => (
@@ -201,7 +201,7 @@ function Sidebar({ onClose }: { onClose: () => void }) {
             {last.llm_model && <p className="muted small">Model: {last.llm_model}</p>}
           </>
         ) : (
-          <p className="muted">After your first turn you'll see how fast Asha answered, step by step.</p>
+          <p className="muted">After your first turn you'll see how fast Riya answered, step by step.</p>
         )}
       </section>
     </aside>

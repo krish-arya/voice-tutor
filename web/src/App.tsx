@@ -11,7 +11,7 @@ export default function App() {
   const toast = useUI((s) => s.toast);
   const pron = useUI((s) => s.pron);
 
-  // Space = the mic button (when not typing); Escape = stop Asha / close the practice sheet.
+  // Space = the mic button (when not typing); Escape = stop Riya / close the practice sheet.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;

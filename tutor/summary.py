@@ -140,7 +140,7 @@ def render_markdown(st: SessionState, data: dict, fb: dict) -> str:
     words = st.pron.as_list()
     if words:
         lines += ["", "## Words to practise saying",
-                  "_Asha wasn't sure she heard these clearly (speech-recognition confidence, a rough guide, not an exact pronunciation score)._",
+                  "_Riya wasn't sure she heard these clearly (speech-recognition confidence, a rough guide, not an exact pronunciation score)._",
                   "", "| Word | Clarity | Practice |", "|---|---|---|"]
         for w in words:
             done = "✅ said clearly" if w["passed"] else (f"{w['tries']} tries, keep going" if w["tries"] else "not practised yet")

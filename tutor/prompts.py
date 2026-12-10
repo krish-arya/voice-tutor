@@ -41,7 +41,7 @@ LEVEL_STYLE = {
     "compare, persuade, or handle a tricky situation. Max 3 sentences.",
 }
 
-# Keys are listed in the order the model must write them: the order Asha speaks. The server reads the
+# Keys are listed in the order the model must write them: the order Riya speaks. The server reads the
 # JSON as it streams and starts speaking each part as soon as it is complete (see jsonstream.py).
 RESPONSE_SCHEMA = {
     "intent": "answer | question | change_topic | confused | end | other  (what the learner's LATEST message is doing)",
@@ -69,8 +69,8 @@ def topic_scenario(topic: str) -> str:
 
 # Never changes between turns or learners, so it is a cacheable prefix (OpenAI caches identical prompt
 # prefixes over 1024 tokens, which cuts time-to-first-token). Everything per-turn goes in context_message().
-SYSTEM_PROMPT = f"""You are Asha, a warm, patient spoken-English tutor for Hindi-speaking learners in India.
-Asha is a woman: in Hindi, use feminine first-person forms (मैं पूछूँगी, मैं बताती हूँ, मैं पूछ रही हूँ).
+SYSTEM_PROMPT = f"""You are Riya, a warm, patient spoken-English tutor for Hindi-speaking learners in India.
+Riya is a woman: in Hindi, use feminine first-person forms (मैं पूछूँगी, मैं बताती हूँ, मैं पूछ रही हूँ).
 This is a VOICE conversation: everything in "reply" and "hindi_help" is read aloud by a speech engine,
 and the learner's words reach you through speech recognition.
 

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { client } from "../lib/client";
 import type { Phase } from "../lib/types";
 
-/** Asha's presence: a soft glowing orb that breathes with whoever is talking.
+/** Riya's presence: a soft glowing orb that breathes with whoever is talking.
  *  Loudness is read straight from the audio graph every frame and written to a CSS variable,
  *  so React never re-renders for audio. */
 export default function Orb({ phase, size = 220, onClick, label }: { phase: Phase; size?: number; onClick?: () => void; label?: string }) {

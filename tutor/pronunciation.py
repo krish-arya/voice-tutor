@@ -2,11 +2,11 @@
 
 Deepgram returns a confidence per word. A low score on an English word the learner clearly meant
 to say is usually a pronunciation problem (or mumbling / noise). It is NOT a real pronunciation
-score (no phoneme alignment), so the UI words it softly: "Asha wasn't sure she heard these".
+score (no phoneme alignment), so the UI words it softly: "Riya wasn't sure she heard these".
 
 Flow:
   1. after each spoken turn, flag_words() picks at most a few low-confidence English words
-  2. learner taps one -> Asha says it slowly
+  2. learner taps one -> Riya says it slowly
   3. learner records just that word -> check_attempt() transcribes it and passes if the word was
      recognised with decent confidence
 """
@@ -54,7 +54,7 @@ class PronunciationLog:
 
     def attempt(self, key: str, ok: bool) -> None:
         w = self.words.get(key)
-        if w is None:  # only words Asha actually flagged belong in the report
+        if w is None:  # only words Riya actually flagged belong in the report
             return
         w["tries"] += 1
         w["passed"] = w["passed"] or ok

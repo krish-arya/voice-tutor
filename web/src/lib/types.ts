@@ -38,7 +38,7 @@ export interface Metrics {
   llm_total_ms?: number;
   tts_first_byte_ms?: number;
   segments?: number;
-  felt_ms?: number; // measured in the browser: learner stopped -> Asha's voice actually started
+  felt_ms?: number; // measured in the browser: learner stopped -> Riya's voice actually started
 }
 
 export interface ServerEvent {
@@ -61,7 +61,7 @@ export interface SpokenSegment {
 export type Item =
   | { kind: "learner"; id: string; turnId?: number; text: string; words?: string[]; flags?: PronFlag[]; live?: boolean }
   | {
-      kind: "asha";
+      kind: "tutor";
       id: string;
       turnId: number;
       segments: SpokenSegment[];

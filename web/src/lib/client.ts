@@ -22,7 +22,7 @@ const WS_URL = BACKEND
 const HINDI_HELP_TEXT = "Sorry, mujhe samajh nahi aaya. Please Hindi mein samjhao.";
 const WORD_MAX_MS = 3500;
 
-class AshaClient {
+class TutorClient {
   private ws: WebSocket | null = null;
   private seq = 0;
   private turnId: number | null = null;
@@ -97,7 +97,7 @@ class AshaClient {
     return this.ctx;
   }
 
-  /** 0..1 loudness for the orb: the learner while they talk, Asha while she does. */
+  /** 0..1 loudness for the orb: the learner while they talk, Riya while she does. */
   level(): number {
     if (this.capturing) return this.mic.level;
     return this.player?.outputLevel ?? 0;
@@ -166,7 +166,7 @@ class AshaClient {
     if (tid != null) {
       setUI((s) => ({
         items: s.items.map((it) =>
-          it.kind === "asha" && it.turnId === tid && it.segments.some((g) => g.state !== "done")
+          it.kind === "tutor" && it.turnId === tid && it.segments.some((g) => g.state !== "done")
             ? { ...it, interrupted: true, segments: it.segments.map((g) => (g.state === "playing" ? { ...g, state: "done" as const } : g)) }
             : it,
         ),
@@ -174,7 +174,7 @@ class AshaClient {
     }
   }
 
-  /** The big button. Tap-to-talk: start/stop. Hands-free: stop Asha, or "I'm done" while talking. */
+  /** The big button. Tap-to-talk: start/stop. Hands-free: stop Riya, or "I'm done" while talking. */
   micButton() {
     this.ensureAudio();
     if (!this.mic.ready) {
@@ -196,7 +196,7 @@ class AshaClient {
   setHandsFree(on: boolean) {
     setUI({ handsFree: on });
     this.vad.reset();
-    toast(on ? "Hands-free: just talk. You can talk over Asha." : "Tap to talk: press the button (or Space) to start and stop.");
+    toast(on ? "Hands-free: just talk. You can talk over Riya." : "Tap to talk: press the button (or Space) to start and stop.");
   }
 
   // ---------------------------------------------------------------- streaming capture
@@ -328,7 +328,7 @@ class AshaClient {
         this.player?.speakFallback(m.seq, m.text, m.lang);
         break;
       case "tutor":
-        this.upsertAsha(m.turn_id!, { reply: m.reply, hindiHelp: m.hindi_help, sayInEnglish: m.say_it_in_english, complete: true });
+        this.upsertTutor(m.turn_id!, { reply: m.reply, hindiHelp: m.hindi_help, sayInEnglish: m.say_it_in_english, complete: true });
         if (m.correction) {
           this.showCorrection(m.turn_id!, m.correction);
           bank.addMistake(m.correction, ui().session.topic);
@@ -372,7 +372,7 @@ class AshaClient {
         this.addMetrics(m as Metrics);
         break;
       case "interrupt_ack":
-        if (m.truncated) this.note("You interrupted · Asha stopped and only remembers what you heard", "intr");
+        if (m.truncated) this.note("You interrupted · Riya stopped and only remembers what you heard", "intr");
         break;
       case "word_audio":
         this.gotWordAudio(m);
@@ -401,13 +401,13 @@ class AshaClient {
     });
   }
 
-  private upsertAsha(turnId: number, patch: Partial<Extract<Item, { kind: "asha" }>>) {
+  private upsertTutor(turnId: number, patch: Partial<Extract<Item, { kind: "tutor" }>>) {
     setUI((s) => {
       const id = `a${turnId}`;
       const i = s.items.findIndex((x) => x.id === id);
       const items = [...s.items];
-      if (i < 0) items.push({ kind: "asha", id, turnId, segments: [], ...patch });
-      else items[i] = { ...(items[i] as Extract<Item, { kind: "asha" }>), ...patch };
+      if (i < 0) items.push({ kind: "tutor", id, turnId, segments: [], ...patch });
+      else items[i] = { ...(items[i] as Extract<Item, { kind: "tutor" }>), ...patch };
       return { items };
     });
   }
@@ -417,9 +417,9 @@ class AshaClient {
       const id = `a${turnId}`;
       const i = s.items.findIndex((x) => x.id === id);
       const items = [...s.items];
-      if (i < 0) items.push({ kind: "asha", id, turnId, segments: [seg] });
+      if (i < 0) items.push({ kind: "tutor", id, turnId, segments: [seg] });
       else {
-        const a = items[i] as Extract<Item, { kind: "asha" }>;
+        const a = items[i] as Extract<Item, { kind: "tutor" }>;
         if (!a.segments.some((g) => g.seq === seg.seq)) items[i] = { ...a, segments: [...a.segments, seg] };
       }
       return { items };
@@ -430,7 +430,7 @@ class AshaClient {
     const tid = this.turnId;
     setUI((s) => ({
       items: s.items.map((it) =>
-        it.kind === "asha" && it.turnId === tid
+        it.kind === "tutor" && it.turnId === tid
           ? { ...it, segments: it.segments.map((g) => (g.seq === seq && g.state !== "done" ? { ...g, state } : g)) }
           : it,
       ),
@@ -537,14 +537,14 @@ class AshaClient {
     if (m.ok) {
       bank.wordPassed(m.word);
       setUI((s) => ({
-        pron: { ...p, status: "good", confidence: m.confidence, message: `Clear! Asha heard “${m.word}”.` },
+        pron: { ...p, status: "good", confidence: m.confidence, message: `Clear! Riya heard “${m.word}”.` },
         items: s.items.map((it) =>
           it.kind === "learner" && it.flags ? { ...it, flags: it.flags.map((f) => (f.key === m.word ? { ...f, confidence: 1 } : f)) } : it,
         ),
       }));
       return;
     }
-    const msg = m.message || (m.heard ? `Asha heard “${m.heard}”. Listen once more and try again.` : "Not clear yet. Listen once more and try again.");
+    const msg = m.message || (m.heard ? `Riya heard “${m.heard}”. Listen once more and try again.` : "Not clear yet. Listen once more and try again.");
     setUI({ pron: { ...p, status: "bad", confidence: m.confidence, message: msg } });
   }
 
@@ -568,4 +568,4 @@ class AshaClient {
   }
 }
 
-export const client = new AshaClient();
+export const client = new TutorClient();

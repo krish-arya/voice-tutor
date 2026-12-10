@@ -3,7 +3,8 @@
 // The next session sends the top unfixed mistakes to the server, which opens with a warm-up on them.
 import type { Correction, PronFlag } from "./types";
 
-const KEY = "asha.bank.v1";
+const KEY = "tutor.bank.v1";
+const OLD_KEY = "asha.bank.v1"; // the tutor's old name: still read, so saved mistakes carry over
 
 export interface BankMistake {
   id: string;
@@ -52,7 +53,7 @@ function hashId(t: string) {
 
 export function loadBank(): Bank {
   try {
-    const b = JSON.parse(localStorage.getItem(KEY) || "{}");
+    const b = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY) || "{}");
     return { mistakes: b.mistakes || [], words: b.words || [], sessions: b.sessions || [] };
   } catch {
     return { mistakes: [], words: [], sessions: [] };
@@ -69,6 +70,7 @@ function save(b: Bank) {
 
 export function clearBank() {
   localStorage.removeItem(KEY);
+  localStorage.removeItem(OLD_KEY);
 }
 
 export function addMistake(c: Correction, topic: string) {

@@ -24,6 +24,6 @@ Opening line: _Hello, nice to meet you. What job are you applying for?_
 | 7 | Learner pauses mid-sentence, then continues | PASS | For dessert, I want something cold. Maybe a mango kulfi. | Good choice. We have mango kulfi today. Would you like anything else? | 1701 ms | heard='For dessert, I want something cold. Maybe a mango kulfi.'; tutor events=1 |
 | 8 | Remembers earlier details | PASS | Before I order, do you remember what work experience I told you about? | Yes, you told me about customer support experience. Would you like to order anything else? | 1898 ms | facts={} |
 | 9 | Learner changes question mid-processing | PASS | What dishes do you recommend here?  ->  (150 ms later) Sorry, actually, is the paneer tikka very spicy? | Yes, it is mildly spicy. Would you like it less spicy? |  | stale tutor/segment events delivered: 0; engine dropped 0 stale events |
-| 10 | Learner talks over Asha | PASS | (talks over the answer) |  |  | played=1; ack={'truncated': True, 'cancelled_processing': True}; events after stop=0; history now: 'Sure. ... [learner interrupted me here]' |
+| 10 | Learner talks over Riya | PASS | (talks over the answer) |  |  | played=1; ack={'truncated': True, 'cancelled_processing': True}; events after stop=0; history now: 'Sure. ... [learner interrupted me here]' |
 
 Level trajectory: t1:2(2.38) → t2:2(2.4) → t3:2(2.26) → t4:2(2.17) → t5:2(2.25) → t6:2(2.23) → t7:2(2.2) → t8:2(2.24) → t10:2(2.17) → t11:2(2.29)

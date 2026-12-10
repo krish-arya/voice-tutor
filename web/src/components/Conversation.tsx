@@ -22,7 +22,7 @@ export default function Conversation() {
       <div className="convo-inner">
         {items.length === 0 && (
           <div className="convo-empty">
-            <p>Asha is getting ready…</p>
+            <p>Riya is getting ready…</p>
           </div>
         )}
         {items.map((it) => (
@@ -39,8 +39,8 @@ const Row = memo(function Row({ it }: { it: Item }) {
   switch (it.kind) {
     case "learner":
       return <Learner it={it} />;
-    case "asha":
-      return <Asha it={it} />;
+    case "tutor":
+      return <TutorBubble it={it} />;
     case "correction":
       return <CorrectionCard it={it} />;
     case "review":
@@ -93,7 +93,7 @@ function Learner({ it }: { it: Extract<Item, { kind: "learner" }> }) {
             {it.words.map((w, i) => {
               const f = flagged.get(i);
               return f ? (
-                <button key={i} type="button" className="unclear" onClick={() => client.openPron(f.key)} title="Asha wasn't sure about this word: tap to practise">
+                <button key={i} type="button" className="unclear" onClick={() => client.openPron(f.key)} title="Riya wasn't sure about this word: tap to practise">
                   {w}
                 </button>
               ) : (
@@ -112,16 +112,16 @@ function Learner({ it }: { it: Extract<Item, { kind: "learner" }> }) {
 
 const isCorrection = (role: string) => role === "correction" || role === "correction_why";
 
-function Asha({ it }: { it: Extract<Item, { kind: "asha" }> }) {
+function TutorBubble({ it }: { it: Extract<Item, { kind: "tutor" }> }) {
   // the spoken correction lives in its own card (which lights up while it plays), not in the bubble too
   const segs = it.segments.filter((g) => !isCorrection(g.role));
   if (!segs.length && !it.reply) return null;
   return (
-    <div className="row asha">
+    <div className="row tutor">
       <div className="avatar" aria-hidden>
-        A
+        R
       </div>
-      <div className="bubble asha">
+      <div className="bubble tutor">
         {segs.length ? (
           segs.map((g) => (
             <span
@@ -149,14 +149,14 @@ function Asha({ it }: { it: Extract<Item, { kind: "asha" }> }) {
 function CorrectionCard({ it }: { it: Extract<Item, { kind: "correction" }> }) {
   const c = it.c;
   const speaking = useUI((s) =>
-    s.items.some((a) => a.kind === "asha" && a.turnId === it.turnId && a.segments.some((g) => isCorrection(g.role) && g.state === "playing")),
+    s.items.some((a) => a.kind === "tutor" && a.turnId === it.turnId && a.segments.some((g) => isCorrection(g.role) && g.state === "playing")),
   );
   return (
     <div className={`card correction ${c.severity} ${speaking ? "speaking" : ""}`}>
       <div className="card-tag">
         {c.kind === "grammar" ? "Grammar" : "Better word"}
         <span className="dotsep">·</span>
-        {c.spoken === false ? "noted quietly" : "Asha said it"}
+        {c.spoken === false ? "noted quietly" : "Riya said it"}
       </div>
       <div className="fix">
         <s>{c.original}</s>
@@ -174,11 +174,11 @@ function CorrectionCard({ it }: { it: Extract<Item, { kind: "correction" }> }) {
 
 function Typing() {
   return (
-    <div className="row asha">
+    <div className="row tutor">
       <div className="avatar" aria-hidden>
-        A
+        R
       </div>
-      <div className="bubble asha typing" aria-label="Asha is thinking">
+      <div className="bubble tutor typing" aria-label="Riya is thinking">
         <i />
         <i />
         <i />

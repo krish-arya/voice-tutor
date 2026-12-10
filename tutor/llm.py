@@ -41,7 +41,7 @@ _RETRYABLE = (
 _SKIP_ROUTE = (openai.AuthenticationError, openai.PermissionDeniedError, openai.NotFoundError)
 MAX_RATE_WAIT_S = 6.0
 KEEPALIVE = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=120)
-PROMPT_CACHE_KEY = "asha-tutor-v2"
+PROMPT_CACHE_KEY = "tutor-v3"
 
 
 def _retry_after(e: openai.RateLimitError) -> float:

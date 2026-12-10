@@ -17,8 +17,8 @@ Streaming turn pipeline (everything overlaps):
 State is only mutated at two commit points, never across an await, so a cancelled turn can't leave
 half-written state:
   1. release   -> the learner's message joins the history (speech turns: only once they're done)
-  2. LLM done  -> analysis (correction, facts, level, topic) + Asha's message
-  * interrupted before 2 -> Asha's message is stored as only what the learner actually heard
+  2. LLM done  -> analysis (correction, facts, level, topic) + Riya's message
+  * interrupted before 2 -> Riya's message is stored as only what the learner actually heard
   * interrupted after 2  -> her message is truncated to the segments that were heard
 """
 import asyncio
@@ -271,7 +271,7 @@ class TutorEngine:
         L = self.listen
         if L and L.mode == "turn" and mode == "turn":
             # they spoke again before the last utterance became a turn (a long pause, or they
-            # interrupted Asha's "thinking"): it is all one message, keep building the same utterance
+            # interrupted Riya's "thinking"): it is all one message, keep building the same utterance
             self._drop_listen_tasks(L)
             L.seq, L.t_end = client_seq, None
             return
@@ -486,7 +486,7 @@ class TutorEngine:
         if corr is None:
             return CorrectionDecision(None, False, "")
         if warmup:
-            return CorrectionDecision(corr, False, "warm-up turn - Asha already gave feedback")
+            return CorrectionDecision(corr, False, "warm-up turn - Riya already gave feedback")
         intent = _s(f.get("intent")).lower() or "answer"
         turn = st.learner_turns + (0 if ctx.user_committed else 1)
         speak, why = should_speak(corr, intent, turn, st.last_spoken_correction_turn)
@@ -542,7 +542,7 @@ class TutorEngine:
             speaker.close()
 
             await ctx.released.wait()   # speculative turn: only commit once the learner has really finished
-            # ---- commit point 2: analysis + Asha's message (no awaits in between)
+            # ---- commit point 2: analysis + Riya's message (no awaits in between)
             events = self._apply_analysis(ctx, reply, planner)
             segs = speaker.segments
             st.add_assistant(" ".join(s.text for s in segs), ctx.tid, [s.text for s in segs])
@@ -570,7 +570,7 @@ class TutorEngine:
             log.warning("llm failure on turn %s: %r", ctx.tid, e)
             detail = str(e) if isinstance(e, LLMError) else "unexpected reply format"
             await self.emit(ctx, {"type": "error", "where": "llm",
-                                  "message": f"Asha couldn't answer just now ({detail}). Please say that again."})
+                                  "message": f"Riya couldn't answer just now ({detail}). Please say that again."})
         except Exception:
             log.exception("unexpected failure in turn %s", ctx.tid)
             await self.emit(ctx, {"type": "error", "where": "server", "message": "Something went wrong. Please try again."})

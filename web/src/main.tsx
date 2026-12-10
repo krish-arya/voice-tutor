@@ -14,7 +14,7 @@ async function loadConfig() {
     const cfg: AppConfig = await (await fetch(`${BACKEND}/config`)).json();
     const warnings: string[] = [];
     if (!cfg.stt_ready) warnings.push("Speech recognition key is missing. You can still type.");
-    if (!cfg.llm_ready) warnings.push("The AI model key is missing. Asha can't answer until it's set.");
+    if (!cfg.llm_ready) warnings.push("The AI model key is missing. Riya can't answer until it's set.");
     setUI({ cfg, warnings });
   } catch {
     setUI({ warnings: ["Can't reach the server. Is it running?"] });

@@ -20,8 +20,8 @@ COPY tutor/ tutor/
 COPY scripts/ scripts/
 COPY --from=web /web/dist web/dist
 
-RUN useradd --create-home --uid 10001 asha && chown -R asha /app
-USER asha
+RUN useradd --create-home --uid 10001 tutor && chown -R tutor /app
+USER tutor
 
 ENV HOST=0.0.0.0 PORT=8000
 EXPOSE 8000

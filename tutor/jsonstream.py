@@ -1,4 +1,4 @@
-"""Incremental reader for the LLM's JSON reply, so Asha can start talking before the reply is complete.
+"""Incremental reader for the LLM's JSON reply, so Riya can start talking before the reply is complete.
 
 The model streams one JSON object whose keys come in spoken order (see prompts.RESPONSE_SCHEMA).
 We only care about *top-level* fields and report three kinds of events while tokens arrive:

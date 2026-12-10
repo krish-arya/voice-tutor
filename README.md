@@ -1,17 +1,17 @@
-# Asha: voice-based English tutor for Hindi speakers
+# Riya: voice-based English tutor for Hindi speakers
 
-Speak to Asha in English, Hindi or Hinglish. She keeps a role-play conversation going (job interview,
+Speak to Riya in English, Hindi or Hinglish. She keeps a role-play conversation going (job interview,
 restaurant, introducing yourself, everyday chat) and corrects the mistakes that matter, explaining them
 briefly in Hindi. She switches to Hindi when you're stuck, adapts her difficulty to your level, and
 gives you a written summary at the end.
 
 Two extras beyond the brief:
-- **Pronunciation spotlight.** Words Asha didn't hear clearly are underlined in your message. Tap one
+- **Pronunciation spotlight.** Words Riya didn't hear clearly are underlined in your message. Tap one
   to hear it slowly, say it again, and get a ✓ when it comes through clearly.
 - **Mistake bank and warm-up.** Corrections are saved in your browser. The next session opens by
   asking you to retry last time's mistakes, and the report tracks your corrections across sessions.
 
-**About 2 s from the end of your sentence to Asha's voice** (1.7–2.4 s measured from India, see §5),
+**About 2 s from the end of your sentence to Riya's voice** (1.7–2.4 s measured from India, see §5),
 because every stage streams and the answer is prepared while you are still pausing.
 
 - **Backend:** Python, FastAPI + one WebSocket per learner, asyncio
@@ -53,14 +53,41 @@ All optional settings are listed in [.env.example](.env.example).
 
 Scripted evaluation against the real services: `python -m scripts.eval --voice` (see §5).
 
+### With Docker
+
+```bash
+cp .env.example .env            # fill in the keys
+docker compose up --build       # -> http://localhost:8000
+```
+
+One image: Node builds the UI, a slim Python image serves it plus the API/websocket (~300 MB).
+
+### Deployment (Vercel + Render)
+
+The UI is static and goes on **Vercel**. The backend can't: Vercel functions can't hold the
+long-lived websocket that carries the learner's audio in and Riya's voice out. It runs the same Docker
+image on **Render** (any host with websockets works: Fly.io, Railway, a VM).
+
+1. **Backend on Render:** New → Blueprint → this repo. [`render.yaml`](render.yaml) builds the Dockerfile in
+   Singapore; paste the three API keys when asked. Note the URL, e.g. `https://voice-tutor-api.onrender.com`.
+2. **UI on Vercel:** New Project → this repo, **Root Directory `web`** ([`web/vercel.json`](web/vercel.json)
+   does the rest), environment variable `VITE_BACKEND_URL` = the Render URL.
+3. **Lock the backend to the UI:** on Render set `ALLOWED_ORIGINS` to the Vercel URL(s), e.g.
+   `https://voice-tutor.vercel.app,https://voice-tutor-*.vercel.app`. Websockets from any other site are
+   refused, since every session spends API credit.
+
+**No database.** Nothing needs one today: there are no accounts, a session's state lives in memory
+for the life of its websocket, and the mistake bank is kept in the learner's browser. A database
+(Postgres) becomes worth it with learner accounts, e.g. to keep the mistake bank across devices.
+
 ### Using it
-1. Pick a situation and a starting level (or "let Asha figure it out"), then **Start talking**.
-2. **Hands-free (default):** just talk and pause when you're done. Talking over Asha interrupts her.
+1. Pick a situation and a starting level (or "let Riya figure it out"), then **Start talking**.
+2. **Hands-free (default):** just talk and pause when you're done. Talking over Riya interrupts her.
 3. **Tap to talk:** switch hands-free off, then tap the orb (or press Space) to start and stop.
 4. **हिंदी में समझाओ** asks for a Hindi explanation; you can also just say "samajh nahi aaya".
 5. Change the situation by voice ("can we practise ordering food instead?") or with the menu.
-6. **Underlined words** are words Asha didn't hear clearly. Tap one to practise it.
-7. The side panel shows your level, what Asha remembers about you, and where the time went in her
+6. **Underlined words** are words Riya didn't hear clearly. Tap one to practise it.
+7. The side panel shows your level, what Riya remembers about you, and where the time went in her
    last reply. **End & report** gives the summary.
 
 ---
@@ -88,7 +115,7 @@ Scripted evaluation against the real services: `python -m scripts.eval --voice` 
 
 | File | Responsibility |
 |---|---|
-| `server.py` | HTTP + websocket (binary audio in, JSON + binary audio out), wiring, serves `web/dist` |
+| `server.py` | HTTP + websocket (binary audio in, JSON + binary audio out), origin allowlist, serves `web/dist` |
 | `tutor/engine.py` | the orchestration: listening, speculation, turns, commit points, emitting |
 | `tutor/stt_live.py` | Deepgram streaming connection, Finalize bookkeeping, dropped-word repair, REST fallback |
 | `tutor/jsonstream.py` | incremental parser for the LLM's streamed JSON |
@@ -134,7 +161,7 @@ Measured per turn (the side panel draws this as a waterfall):
 | LLM first token | ~1.3 s | request starts *at the pause*, speculatively; prompt cached; priority tier; warm connection |
 | First speakable segment | +0.1 s | parsed out of the streaming JSON, not after the whole reply |
 | First audio byte | +0.35 s | Aura websocket already open at the right speed |
-| Learner hears Asha | **~1.8–2.0 s** | released at 900 ms of silence, so nothing is spoken over a thinking pause |
+| Learner hears Riya | **~1.8–2.0 s** | released at 900 ms of silence, so nothing is spoken over a thinking pause |
 
 The pieces that made the difference (6.3 s → ~2 s):
 - **Speculation.** At 200 ms of silence the server asks Deepgram for the final words and starts the
@@ -173,10 +200,10 @@ Things found by measuring, not guessing:
 
 | Scenario | What happens |
 |---|---|
-| **Learner talks over Asha** (voice or tap) | The browser stops audio immediately and sends `interrupt{turn_id, played_segments}`. The server cancels the turn (LLM and TTS) and **rewrites Asha's history entry to only the segments the learner heard**, plus "[learner interrupted me here]". |
+| **Learner talks over Riya** (voice or tap) | The browser stops audio immediately and sends `interrupt{turn_id, played_segments}`. The server cancels the turn (LLM and TTS) and **rewrites Riya's history entry to only the segments the learner heard**, plus "[learner interrupted me here]". |
 | **Learner pauses, then keeps talking** | The speculative answer for the first half is cancelled; its output was held, so nothing reached the browser. |
-| **Learner changes the question while Asha is thinking** | The new utterance starts a new turn, which cancels the old one mid-LLM. The prompt tells the LLM to answer the latest message using the earlier one as context. |
-| **Learner switches to Hindi/Hinglish** | Understood as usual. Asha says "In English, you can say: …" and answers the content. Logged as a Hindi switch, not a mistake. |
+| **Learner changes the question while Riya is thinking** | The new utterance starts a new turn, which cancels the old one mid-LLM. The prompt tells the LLM to answer the latest message using the earlier one as context. |
+| **Learner switches to Hindi/Hinglish** | Understood as usual. Riya says "In English, you can say: …" and answers the content. Logged as a Hindi switch, not a mistake. |
 
 **Stale output is prevented in three independent layers:**
 1. **Server:** every JSON event and audio frame goes through `TutorEngine.emit()`, which drops it unless
@@ -188,7 +215,7 @@ Things found by measuring, not guessing:
 
 **Consistency under cancellation:** state changes only at two commit points, never across an
 `await`. The learner's message is committed when the turn is *released* (never for a speculative turn
-that gets cancelled); the analysis and Asha's message are committed together when the LLM finishes. An
+that gets cancelled); the analysis and Riya's message are committed together when the LLM finishes. An
 interrupt before that stores only the segments the learner heard.
 
 ### 4.3 Conversational memory
@@ -207,7 +234,7 @@ whether it is *spoken*:
 
 The decision is made the moment the correction's fields arrive in the stream, so a spoken correction
 is the first thing the learner hears. Every correction goes into the summary; the card says whether
-Asha said it or noted it quietly, and lights up while she says it.
+Riya said it or noted it quietly, and lights up while she says it.
 
 ### 4.5 Adaptive difficulty
 `proficiency.py` keeps a 1–5 score (A1–C1): the LLM's per-message estimate (65%) blended with
@@ -228,7 +255,7 @@ assessment. If that call fails, a heuristic fallback still fills every section.
 | Deepgram live socket drops mid-utterance | That utterance's buffered audio goes to REST STT (Deepgram, then Groq Whisper); the socket reconnects in the background |
 | Deepgram drops the last word | Detected from the audio, recovered (§4.1) |
 | LLM: no first token in 4.5 s, 5xx, 429, bad key, no credit | Next route (main → fallback model → Groq). Priority tier refused → retried on standard. If every route fails, a friendly error; the learner's words are kept |
-| LLM stream breaks after Asha started speaking | Keeps what was said |
+| LLM stream breaks after Riya started speaking | Keeps what was said |
 | Invalid JSON | Falls back to a non-streamed JSON call if nothing was spoken yet; prose without JSON is used as the reply |
 | TTS failure before the first byte | Next provider (Aura ws → Aura REST → OpenAI → edge), then the browser's voice for that segment |
 | TTS flush limit | Avoided by the pool; an `EXCESSIVE_FLUSH` warning fails over instead of hanging |
@@ -238,14 +265,14 @@ assessment. If that call fails, a heuristic fallback still fills every section.
 ### 4.8 Pronunciation spotlight
 Deepgram returns a confidence score for every word. `pronunciation.py` flags at most three
 low-confidence words per message (threshold 0.70, `PRON_FLAG_BELOW`), skipping Hindi words, very
-short words and very common words. Tapping one opens a practice sheet: Asha says it slowly, the
+short words and very common words. Tapping one opens a practice sheet: Riya says it slowly, the
 learner says it, and it streams through the same live STT. It passes at confidence ≥ 0.80. This runs
-beside the conversation and never cancels a turn. It is worded as "Asha wasn't sure she heard this
+beside the conversation and never cancels a turn. It is worded as "Riya wasn't sure she heard this
 clearly", **not** as a pronunciation score: STT confidence is a proxy.
 
 ### 4.9 Mistake bank and warm-up (memory across sessions)
 Every correction is saved in `localStorage` when it happens. On **Start**, up to two unfixed mistakes
-(serious and recent first) are sent with the `start` message; the server sanitises them. Asha opens
+(serious and recent first) are sent with the `start` message; the server sanitises them. Riya opens
 with "Last time you said …, can you say it correctly now?", the LLM returns `review_result` in the same
 JSON, and the report adds "Warm-up: x/y fixed" plus a corrections-per-session chart. No account or
 database is needed; the trade-off is that the bank is per browser.
@@ -269,7 +296,7 @@ same `pause` / `resume` / `end` events the browser VAD sends. Cases:
    speculative answer to the first half must be thrown away; exactly one answer, to the whole sentence
 8. Memory: *"…do you remember what work experience I told you about?"*
 9. New question 150 ms after the first: the first answer must never be delivered
-10. **Barge-in:** talk over Asha's answer; nothing more of it may arrive, and her history must keep only what was heard
+10. **Barge-in:** talk over Riya's answer; nothing more of it may arrive, and her history must keep only what was heard
 
 ### Results
 
@@ -283,7 +310,7 @@ same `pause` / `resume` / `end` events the browser VAD sends. Cases:
 | TTS time to first byte | 393 ms mean (median 346) |
 
 In a real browser (Chrome with a recorded learner clip as the microphone), the client-measured
-"learner stopped → Asha's voice started" was **1.83 s** for the same grammar sentence.
+"learner stopped → Riya's voice started" was **1.83 s** for the same grammar sentence.
 
 How it got there:
 
@@ -305,7 +332,7 @@ What the eval caught along the way:
 - **The LLM is now the biggest step** (~0.7–1.3 s to first token, with occasional 2 s outliers). The
   next win is a smaller, faster model for the first sentence, or a realtime speech-to-speech model.
 - **The energy VAD is basic.** A noisy room can trigger hands-free mode; tap-to-talk is the reliable mode.
-- **Echo:** barge-in relies on the browser's echo cancellation; with loud speakers Asha can interrupt
+- **Echo:** barge-in relies on the browser's echo cancellation; with loud speakers Riya can interrupt
   herself. Headphones fix it.
 - **Two voices.** English (Aura) and Hindi (OpenAI) are different voices, because Aura has no Hindi.
   Using OpenAI for both is one setting (`TTS_ENGLISH_PROVIDER=openai`) at ~0.3 s more per turn.
@@ -313,6 +340,7 @@ What the eval caught along the way:
 - **STT "corrects" learners:** smart formatting sometimes fixes small grammar slips before the LLM sees them.
 - **Pronunciation feedback is a proxy** (STT word confidence, not phoneme scoring).
 - **State is in memory, per websocket.** Reloading loses the current session (the mistake bank survives).
+- **Render's free plan sleeps** after 15 idle minutes; the first visit after that waits ~1 min.
 
 ### What I'd improve next
 1. A neural VAD (Silero via ONNX in the AudioWorklet) for robust hands-free mode in noisy rooms.

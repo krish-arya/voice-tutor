@@ -45,7 +45,7 @@ export default function Setup() {
             <em>without the fear.</em>
           </h1>
           <p className="lede">
-            Talk with <strong>Asha</strong>, a patient tutor who listens, answers in about a second, and gently fixes your
+            Talk with <strong>Riya</strong>, a patient tutor who listens, answers in about a second, and gently fixes your
             mistakes. Stuck? Say it in Hindi. <span lang="hi">वो आपकी मदद करेगी।</span>
           </p>
           {warnings.map((w) => (
@@ -92,7 +92,7 @@ export default function Setup() {
         </h2>
         <div className="chips" role="radiogroup" aria-label="Level">
           <button type="button" role="radio" aria-checked={level === "auto"} className={`chip ${level === "auto" ? "on" : ""}`} onClick={() => set({ level: "auto" })}>
-            ✨ Let Asha figure it out
+            ✨ Let Riya figure it out
           </button>
           {levels.map((l) => (
             <button
@@ -147,7 +147,7 @@ export default function Setup() {
           </div>
           {open.length > 0 && (
             <>
-              <p className="bank-note">Asha will start your next session with a quick warm-up on these:</p>
+              <p className="bank-note">Riya will start your next session with a quick warm-up on these:</p>
               <ul className="bank-list">
                 {open.slice(0, 3).map((m) => (
                   <li key={m.id}>
@@ -167,7 +167,7 @@ export default function Setup() {
           )}
         </section>
       )}
-      <footer className="foot">ZenBricks · Asha voice tutor</footer>
+      <footer className="foot">ZenBricks · Riya voice tutor</footer>
     </main>
   );
 }
