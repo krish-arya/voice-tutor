@@ -1,0 +1,13 @@
+.git
+.venv
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+!.env.example
+web/node_modules
+web/dist
+eval
+*.pdf
+.vscode
+.claude

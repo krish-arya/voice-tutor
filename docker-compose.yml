@@ -1,0 +1,17 @@
+# docker compose up --build   ->  http://localhost:8000
+# Keys come from .env (copy .env.example). No database: session state lives in memory per websocket and
+# the mistake bank in the learner's browser (see README, "Deployment").
+services:
+  asha:
+    build:
+      context: .
+      args:
+        VITE_BACKEND_URL: ""   # same origin: this container serves the UI too
+    image: asha-tutor
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8000
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
