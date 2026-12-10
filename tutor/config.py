@@ -26,7 +26,11 @@ class Settings:
     # LLM (any OpenAI compatible endpoint, groq by default)
     llm_base_url: str = field(default_factory=lambda: _env("LLM_BASE_URL", "https://api.groq.com/openai/v1"))
     llm_api_key: str = field(default_factory=lambda: _env("LLM_API_KEY") or _env("GROQ_API_KEY"))
-    llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "llama-3.3-70b-versatile"))
+    llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "openai/gpt-oss-120b"))
+    # used when the main model is rate limited (groq's free-tier limits are per model)
+    llm_fallback_model: str = field(default_factory=lambda: _env("LLM_FALLBACK_MODEL", "openai/gpt-oss-20b"))
+    # gpt-oss models think before answering; "low" keeps a voice turn fast (ignored by other models)
+    llm_reasoning_effort: str = field(default_factory=lambda: _env("LLM_REASONING_EFFORT", "low"))
 
     # STT
     deepgram_stt_model: str = field(default_factory=lambda: _env("DEEPGRAM_STT_MODEL", "nova-3"))
@@ -42,7 +46,10 @@ class Settings:
     # timeouts (seconds)
     stt_timeout: float = field(default_factory=lambda: _float("STT_TIMEOUT", 15))
     llm_timeout: float = field(default_factory=lambda: _float("LLM_TIMEOUT", 20))
-    tts_timeout: float = field(default_factory=lambda: _float("TTS_TIMEOUT", 12))
+    tts_timeout: float = field(default_factory=lambda: _float("TTS_TIMEOUT", 6))  # one sentence takes ~1-1.5s; fail over fast
+
+    # pronunciation spotlight: words deepgram heard with less confidence than this get flagged
+    pron_flag_below: float = field(default_factory=lambda: _float("PRON_FLAG_BELOW", 0.70))
 
     # how many past messages go to the LLM (older turns are summarised via learner facts)
     history_messages: int = 16
