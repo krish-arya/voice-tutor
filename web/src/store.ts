@@ -8,6 +8,7 @@ export interface SessionInfo {
   topicLabel: string;
   level: number;
   levelName: string;
+  calibrating: boolean; // "let Riya figure it out": level not found yet
   score?: number;
   facts: Record<string, string>;
   turns: number;
@@ -39,7 +40,7 @@ export interface UIState {
 }
 
 export const emptySession = (): SessionInfo => ({
-  topic: "", topicLabel: "", level: 2, levelName: "", facts: {}, turns: 0, fixes: 0, hindi: 0, warmFixed: 0, warmTotal: 0,
+  topic: "", topicLabel: "", level: 2, levelName: "", calibrating: false, facts: {}, turns: 0, fixes: 0, hindi: 0, warmFixed: 0, warmTotal: 0,
 });
 
 export const useUI = create<UIState>((set) => ({

@@ -39,6 +39,7 @@ class TutorClient {
   private wordAudio = new Map<string, string>();
   private wordPlayer = new Audio();
   private reconnectTimer = 0;
+  private quietAck = false; // a menu action stopped Riya: no "you interrupted" note
 
   // ---------------------------------------------------------------- socket
   connect() {
@@ -141,8 +142,11 @@ class TutorClient {
   }
 
   changeTopic(topic: string) {
-    if (this.busy) this.interrupt();
+    if (this.busy) this.interrupt(true);
     this.speechEndAt = 0;
+    // show it right away; the server confirms with topic_changed
+    const label = ui().cfg?.topics.find((t) => t.id === topic)?.label ?? topic;
+    setUI((s) => ({ session: { ...s.session, topic, topicLabel: label } }));
     this.submit({ type: "change_topic", topic });
     setUI({ phase: "thinking" });
   }
@@ -156,7 +160,8 @@ class TutorClient {
 
   /** Barge-in: stop audio locally right away (no round trip), invalidate the old answer, and tell the
    *  server how much was actually heard so it can fix the conversation history. */
-  interrupt() {
+  interrupt(quiet = false) {
+    this.quietAck = quiet;
     const played = this.player?.playedCount() ?? 0;
     const tid = this.turnId;
     this.player?.stop();
@@ -287,7 +292,7 @@ class TutorClient {
       case "session_started":
         setUI((s) => ({
           view: "session",
-          session: { ...s.session, topic: m.topic, topicLabel: m.topic_label, level: m.level, levelName: m.level_name },
+          session: { ...s.session, topic: m.topic, topicLabel: m.topic_label, level: m.level, levelName: m.level_name, calibrating: !!m.level_auto },
         }));
         if (m.warmup) this.note(`Warm-up · retrying ${m.warmup === 1 ? "a mistake" : `${m.warmup} mistakes`} from your last session`, "warm");
         break;
@@ -344,7 +349,11 @@ class TutorClient {
         }));
         break;
       case "level":
-        setUI((s) => ({ session: { ...s.session, level: m.level, levelName: m.level_name, score: m.score } }));
+        {
+          const found = ui().session.calibrating && !m.calibrating;
+          setUI((s) => ({ session: { ...s.session, level: m.level, levelName: m.level_name, score: m.score, calibrating: !!m.calibrating } }));
+          if (found) this.note(`Riya found your level: ${m.level_name}. She'll keep adjusting as you go.`, "topic");
+        }
         break;
       case "level_changed":
         setUI((s) => ({
@@ -372,7 +381,7 @@ class TutorClient {
         this.addMetrics(m as Metrics);
         break;
       case "interrupt_ack":
-        if (m.truncated) this.note("You interrupted · Riya stopped and only remembers what you heard", "intr");
+        if (m.truncated && !this.quietAck) this.note("You interrupted · Riya stopped and only remembers what you heard", "intr");
         break;
       case "word_audio":
         this.gotWordAudio(m);

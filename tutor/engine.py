@@ -188,6 +188,7 @@ class TutorEngine:
             "topic_label": topic_label(topic),
             "level": self.state.level,
             "level_name": LEVEL_NAMES[self.state.level],
+            "level_auto": self.state.proficiency.auto,
             "warmup": len(self.state.review_queue),
             "streaming_stt": self.live.enabled,
         })
@@ -239,6 +240,8 @@ class TutorEngine:
         self.turns.cancel()
         st.set_topic(topic)
         st.add_note(f"[Topic changed by learner to: {topic_label(topic)}]", self.turns.current)
+        self._side_task(self._send({"type": "topic_changed", "topic": st.topic, "label": topic_label(st.topic),
+                                    "by": "menu", "client_seq": client_seq}))
         return self.turns.begin(lambda ctx: self._turn(ctx, directive=topic_change_directive(topic)), client_seq=client_seq)
 
     def end(self, client_seq: int | None = None) -> TurnCtx:
@@ -642,7 +645,8 @@ class TutorEngine:
             change = st.proficiency.update(st.learner_turns, user_text, r.learner_language, r.level_estimate,
                                            had_major_error=bool(corr and corr.severity == "major"))
             extra.append({"type": "level", "level": st.level, "level_name": LEVEL_NAMES[st.level],
-                          "score": round(st.proficiency.score, 2), "estimate": r.level_estimate})
+                          "score": round(st.proficiency.score, 2), "estimate": r.level_estimate,
+                          "calibrating": st.proficiency.calibrating})
             if change:
                 extra.append({"type": "level_changed", "old": change.old, "new": change.new,
                               "old_name": LEVEL_NAMES[change.old], "new_name": LEVEL_NAMES[change.new],

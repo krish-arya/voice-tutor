@@ -8,6 +8,11 @@ They are blended and fed into an exponential moving average, so one great or one
 doesn't swing the level. The *discrete* level (what the prompt actually uses) only changes once
 the score has moved clearly past the boundary (hysteresis) on two turns in a row, so the
 tutor doesn't flip-flop between styles, or jump after one lucky sentence.
+
+"Let Riya figure it out" (no starting level) is different: there is no level to protect yet, so the
+first CALIBRATION_TURNS real answers move the score fast and the level follows it directly, without
+announcing every step. After that the level found becomes the starting level, and the normal,
+cautious rules apply.
 """
 from dataclasses import dataclass, field
 
@@ -15,6 +20,8 @@ ALPHA = 0.35  # EMA weight of the newest observation
 HYSTERESIS = 0.6  # score must be this far from current level to switch...
 CONFIRM_TURNS = 2  # ...on this many consecutive updates
 LLM_WEIGHT = 0.65
+CALIBRATION_TURNS = 3
+CALIBRATION_ALPHA = 0.6
 
 
 @dataclass
@@ -48,11 +55,16 @@ class ProficiencyTracker:
     history: list[tuple[int, float, int]] = field(default_factory=list)  # (turn, score, level)
     changes: list[LevelChange] = field(default_factory=list)
     _streak: int = 0  # consecutive updates past the boundary, signed by direction
+    auto: bool = False  # the learner let Riya find their level
+
+    @property
+    def calibrating(self) -> bool:
+        return self.auto and self.observations < CALIBRATION_TURNS
 
     @classmethod
     def starting_at(cls, level: int | None) -> "ProficiencyTracker":
         if level is None:
-            return cls()
+            return cls(auto=True)  # speaks at A2 (simple, safe) until the first answers say otherwise
         level = max(1, min(5, int(level)))
         return cls(score=float(level), level=level, start_level=level)
 
@@ -65,6 +77,15 @@ class ProficiencyTracker:
         obs = h if llm_estimate is None else LLM_WEIGHT * llm_estimate + (1 - LLM_WEIGHT) * h
         # very short replies ("yes", "ok") carry almost no information about level
         alpha = ALPHA if len(text.split()) >= 4 else ALPHA / 3
+        if self.calibrating:
+            alpha = CALIBRATION_ALPHA if len(text.split()) >= 4 else CALIBRATION_ALPHA / 3
+            self.score += alpha * (obs - self.score)
+            self.observations += 1
+            self.level = max(1, min(5, round(self.score)))  # follow directly, quietly
+            if not self.calibrating:  # just finished: this is where the learner really starts
+                self.start_level = self.level
+            self.history.append((turn, round(self.score, 2), self.level))
+            return None
         self.score += alpha * (obs - self.score)
         self.observations += 1
 

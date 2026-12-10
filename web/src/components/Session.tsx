@@ -54,7 +54,11 @@ function Header({ onPanel }: { onPanel: () => void }) {
         </select>
       </label>
       <div className="head-right">
-        {session.levelName && <span className="pill">{session.levelName}</span>}
+        {session.calibrating ? (
+          <span className="pill calibrating" title="Riya adjusts to you over your first few answers">Finding your level…</span>
+        ) : (
+          session.levelName && <span className="pill">{session.levelName}</span>
+        )}
         {lastFelt != null && (
           <span className={`pill lat ${lastFelt < 1500 ? "fast" : lastFelt < 2500 ? "ok" : "slow"}`} title="Time from when you stopped talking to Riya's first sound">
             ⚡ {fmt(lastFelt)}
@@ -128,7 +132,7 @@ function Dock() {
 function Sidebar({ onClose }: { onClose: () => void }) {
   const session = useUI((s) => s.session);
   const metrics = useUI((s) => s.metrics);
-  const last = metrics.at(-1);
+  const last = metrics.findLast((m) => m.felt_ms != null); // the learner's own spoken turns only
   const facts = Object.entries(session.facts);
   const score = session.score != null ? Math.min(1, Math.max(0, (session.score - 1) / 4)) : (session.level - 1) / 4;
   return (
@@ -139,8 +143,9 @@ function Sidebar({ onClose }: { onClose: () => void }) {
       <section className="side-card">
         <h3>Level</h3>
         <div className="level">
-          <b>{session.levelName || "…"}</b>
-          <div className="meter" role="meter" aria-valuemin={1} aria-valuemax={5} aria-valuenow={session.score ?? session.level}>
+          <b>{session.calibrating ? "Finding your level…" : session.levelName || "…"}</b>
+          {session.calibrating && <p className="muted small calib-note">Riya starts simple and sets your level after your first few answers.</p>}
+          <div className={`meter ${session.calibrating ? "indeterminate" : ""}`} role="meter" aria-valuemin={1} aria-valuemax={5} aria-valuenow={session.score ?? session.level}>
             <span style={{ width: `${score * 100}%` }} />
           </div>
           <div className="meter-scale">

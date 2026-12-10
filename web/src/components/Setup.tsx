@@ -55,7 +55,13 @@ export default function Setup() {
           ))}
         </div>
         <div className="hero-orb">
-          <Orb phase="idle" size={240} />
+          <Orb
+            phase={connected ? "idle" : "connecting"}
+            size={240}
+            onClick={connected ? () => void client.start() : undefined}
+            label="Start talking"
+          />
+          <span className="orb-cta">{connected ? "Tap to start talking" : "Connecting…"}</span>
         </div>
       </section>
 

@@ -1634,3 +1634,41 @@ s {
     background: none;
   }
 }
+
+/* setup orb is a start button */
+.hero-orb {
+  flex-direction: column;
+  gap: 18px;
+}
+.orb-cta {
+  font-size: 14px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.hero-orb .orb:not(:disabled):hover {
+  transform: scale(1.03);
+}
+.hero-orb .orb {
+  transition: transform 0.2s ease;
+}
+
+/* level while "let Riya figure it out" is still calibrating */
+.pill.calibrating {
+  color: var(--accent);
+  border-color: rgba(255, 163, 107, 0.35);
+}
+.calib-note {
+  margin: 6px 0 0 !important;
+}
+.meter.indeterminate span {
+  width: 35% !important;
+  animation: sweep 1.6s ease-in-out infinite;
+}
+@keyframes sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(290%);
+  }
+}
