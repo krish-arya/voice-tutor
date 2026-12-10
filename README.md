@@ -13,7 +13,7 @@ Two extras beyond the brief:
 
 - **Backend:** Python, FastAPI + WebSocket, asyncio
 - **STT:** Deepgram Nova-3 (multilingual), with Groq Whisper as fallback
-- **LLM:** `openai/gpt-oss-120b` on Groq (falls back to `gpt-oss-20b` when rate-limited)
+- **LLM:** OpenAI `gpt-5.4-mini` (reasoning off), falling back to `gpt-4.1-mini`, then Groq `gpt-oss-120b`
 - **TTS:** edge-tts (Indian English + Hindi voices); Deepgram Aura optional for English
 - **Client:** a single page in plain JS (mic capture, voice activity detection, playback queue)
 
@@ -36,12 +36,14 @@ python server.py                # -> http://127.0.0.1:8000
 | Key | Needed for | Where to get it |
 |---|---|---|
 | `DEEPGRAM_API_KEY` | primary speech-to-text | console.deepgram.com (free credit) |
-| `GROQ_API_KEY` | the LLM, plus the Whisper STT fallback | console.groq.com (free tier) |
+| `OPENAI_API_KEY` | the LLM | platform.openai.com (paid; a few dollars lasts a long time) |
+| `GROQ_API_KEY` | Whisper STT fallback, and LLM backup | console.groq.com (free tier) |
 
-Either key alone gives you working STT; the LLM needs Groq (or any OpenAI-compatible endpoint via
-`LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY`). TTS needs no key, but with a Deepgram key Deepgram Aura
+Either Deepgram or Groq gives you working STT. For the LLM, either OpenAI or Groq works: with no
+OpenAI key, Groq's free `gpt-oss-120b` becomes the main model (`LLM_PROVIDER` forces one; any other
+OpenAI-compatible endpoint works via `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY`). TTS needs no key, but with a Deepgram key Deepgram Aura
 becomes the automatic backup voice for English. Other optional settings: `LLM_FALLBACK_MODEL`,
-`LLM_REASONING_EFFORT` (default `low`), `PRON_FLAG_BELOW` (default `0.70`), `TTS_ENGLISH_PROVIDER`.
+`LLM_REASONING_EFFORT` (default: lightest the model allows), `PRON_FLAG_BELOW` (default `0.70`), `TTS_ENGLISH_PROVIDER`.
 
 Scripted evaluation against the real services: `python -m scripts.eval --voice` (see section 5).
 
@@ -97,8 +99,8 @@ Scripted evaluation against the real services: `python -m scripts.eval --voice` 
 |---|---|---|
 | Speech-to-text | **Deepgram Nova-3, `language=multi`** | Handles Hindi↔English code-switching inside one utterance ("mera experience customer support mein hai"), which is how learners actually talk. Fast on short clips. |
 | STT fallback | **Groq `whisper-large-v3-turbo`** | Free and good at Hindi. Used automatically if Deepgram errors or times out. Known Whisper silence hallucinations ("Thank you.") are filtered out. |
-| LLM | **`openai/gpt-oss-120b` on Groq**, reasoning effort `low` | Free tier, ~0.9–1.9 s for a full JSON turn, and good with Hindi, Hinglish and Romanised Hindi. Low reasoning effort keeps it fast while still choosing sensibly *which* mistake to correct. (The project started on Llama 3.3 70B, which is no longer offered to this Groq key, so it returns 404.) |
-| LLM fallback | **`openai/gpt-oss-20b`** | Groq's free tier allows 8k tokens per minute *per model*, and a turn is ~2k tokens, so a fast learner can hit the cap. On a 429 the call switches to the smaller model, which has its own budget, instead of stalling. |
+| LLM | **OpenAI `gpt-5.4-mini`**, reasoning effort `none` | ~1.4–2.2 s for a full JSON turn, solid Hindi/Hinglish, and well under a cent per turn. In a side-by-side on a tutor-style prompt it matched `gpt-4.1` on correction quality and beat `gpt-4o-mini` and `gpt-5.4-nano` (the nano model replied in Hinglish instead of English). It also follows persona details that gpt-oss kept missing (feminine Hindi forms). |
+| LLM fallbacks | **`gpt-4.1-mini`, then Groq `gpt-oss-120b`** | Tried in order on a rate limit, an outage, a bad key or running out of OpenAI credit. During a live turn each attempt is capped at 7 s, so a stalled request moves on instead of leaving the learner waiting. Without an OpenAI key, Groq is the main provider (`gpt-oss-120b` → `gpt-oss-20b`); the project started there, but the free tier's 8k tokens/minute cap was easy to hit at ~2k tokens per turn. |
 | TTS | **edge-tts: `en-IN-NeerjaNeural` + `hi-IN-SwaraNeural`** | Free neural voices. An Indian-English accent is easier for the target learner to follow, and the Hindi voice is from the same family so the switch isn't jarring. Speaking rate slows down at A1/A2. |
 | TTS backup | Deepgram Aura (`aura-2-thalia-en`) | Used automatically for English when edge fails. After an edge failure, English goes straight to Aura for 60 s (a small circuit breaker), so every sentence doesn't pay for edge's retries. Aura has no Hindi voice, so Hindi stays on edge, and the browser's own voice is the last resort. `TTS_ENGLISH_PROVIDER=deepgram` makes Aura primary. |
 
@@ -185,9 +187,9 @@ sections.
 |---|---|
 | Recording empty / too short / silence | Rejected on the client and the server, with "I didn't catch that…" and nothing committed |
 | Deepgram error/timeout | Falls back to Groq Whisper automatically |
-| LLM timeout / 5xx | One retry with backoff, then a friendly error. The learner's message is kept, so speaking again just works |
-| LLM rate limit (429) | Switch to the fallback model; if both are limited, wait for `retry-after` (≤ 6 s) once |
-| Invalid JSON from the LLM | Groq rejects bad JSON server-side (`json_validate_failed`). The rejected text is recovered from the error if possible; otherwise retry once without JSON mode. If the model answers in plain prose twice, the prose is used as the reply and that turn's analysis is skipped |
+| LLM timeout / 5xx | One retry, then the next route (main → fallback model → Groq); a live turn caps each attempt at 7 s. If every route fails, a friendly error. The learner's message is kept, so speaking again just works |
+| LLM rate limit / out of credit (429) / bad key | Switch to the next route; if every route is rate-limited, wait for `retry-after` (≤ 6 s) once |
+| Invalid JSON from the LLM | Groq can reject bad JSON server-side (`json_validate_failed`). The rejected text is recovered from the error if possible; otherwise retry once without JSON mode. If the model answers in plain prose twice, the prose is used as the reply and that turn's analysis is skipped |
 | TTS failure | edge retried (6 s per attempt), then Deepgram Aura for English, then the browser's own speech synthesis |
 | Missing API keys | Shown on the start screen and in error messages |
 | Bad websocket message / audio over 6 MB | Error event; the session stays alive |
@@ -250,22 +252,30 @@ Each case is checked automatically, and `eval/results.md` gets the full transcri
 
 ### Results
 
-Run on 10 Dec 2026 in `--voice` mode (learner TTS → Deepgram → gpt-oss-120b → TTS), over a home
+Run on 10 Dec 2026 in `--voice` mode (learner TTS → Deepgram → gpt-5.4-mini → TTS), over a home
 connection in India:
 
 - Test cases handled correctly: **8/8**
-- Average latency: STT **1745 ms**, LLM **1172 ms**, end of learner speech → first tutor audio
-  **5257 ms** (min 4336, max 6884)
+- Average latency: STT **1934 ms**, LLM **1753 ms**, end of learner speech → first tutor audio
+  **6289 ms** (min 4920, max 7290)
+- The same eval on Groq `gpt-oss-120b` also passed 8/8 with a faster LLM step (1172 ms, first audio
+  5257 ms). OpenAI is ~0.6 s slower per turn but has no 8k tokens/minute cap and follows the prompt
+  more closely, so it is the default.
 - What else came up while getting there:
-  - **Rate limits and broken JSON.** Earlier runs failed cases 7 and 8. Groq's 8k-tokens/minute
-    cap was hit, and gpt-oss sometimes answered in plain prose, which Groq rejects as invalid JSON.
-    Both are now handled (section 4.7). In the final run, the rate-limit fallback fired once and the
-    case still passed.
+  - **A slow request.** One OpenAI call took 12.9 s (every other call was under 2.6 s). That led to
+    the 7 s per-attempt cap for live turns, after which the next route answers.
+  - **Correcting the transcript instead of the learner.** Deepgram heard "lassi" as "lussy", and the
+    model corrected it out loud as a vocabulary mistake (case 6 failed). The prompt now says the
+    learner spoke and only a transcript is visible, so spelling and oddly transcribed Indian words
+    are never corrected. The next run passed.
+  - **Rate limits and broken JSON (on Groq).** Earlier runs failed cases 7 and 8. Groq's
+    8k-tokens/minute cap was hit, and gpt-oss sometimes answered in plain prose, which Groq rejects
+    as invalid JSON. Both are handled (section 4.7).
   - **Unreliable voice service.** On this connection, edge-tts drops connections now and then. One
     earlier run had a 19.9 s first-audio outlier while edge hung until its timeout. The 6 s timeout
     plus the Aura backup brought the worst case down to 6.9 s.
-  - **Case 4 (confused).** The Hindi help sometimes uses the masculine form ("पूछ रहा हूँ") even
-    though the prompt says Asha is female.
+  - **Case 4 (confused).** On gpt-oss the Hindi help sometimes used the masculine form ("पूछ रहा
+    हूँ") even though the prompt says Asha is female. gpt-5.4-mini gets it right ("पूछ रही हूँ").
   - **Case 2.** "very less" was rated a *minor* mistake, so it was shown but not spoken. That is
     the policy working as designed, though a teacher might call it major.
 - Live end-to-end session over the real websocket (not part of the eval script). The warm-up item
@@ -288,8 +298,9 @@ connection in India:
   A clear-but-wrong pronunciation that STT still recognises won't be flagged, and noise can flag a
   word that was said fine. A real mispronunciation can also be "auto-corrected" by STT into the
   intended word.
-- **Free-tier limits.** Groq allows 8k tokens per minute per model. The fallback model covers
-  bursts, but a very fast learner can still briefly get the weaker model.
+- **Paid LLM.** OpenAI is the default and costs money (well under a cent per turn). When the credit
+  runs out, the app quietly falls back to Groq's free tier, which allows 8k tokens per minute per
+  model.
 - **Most latency is network.** From this connection, Deepgram's REST endpoint takes ~1.5–2 s even
   for short clips, and edge-tts ~2 s for the first sentence.
 - **State is in memory, per websocket.** Reloading the page loses the current session (the mistake

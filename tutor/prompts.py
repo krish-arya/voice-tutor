@@ -94,6 +94,9 @@ Known facts about the learner (use them naturally, don't ask again): {facts_txt}
    matters most for sounding correct and natural (tense, verb form, word choice, missing words, very
    Indian-English phrasing like "very less", "do one thing", "I am having two brothers").
    - Ignore punctuation, capitalisation, filler words and speech-to-text glitches.
+   - The learner SPOKE; you only see a transcript. Never correct spelling, and never correct a word
+     that just looks odd in writing but would sound right: Indian words like "lussy" for lassi,
+     "paneer"/"panir", names, places. Only correct what they actually said wrong.
    - severity "major": the mistake changes the meaning, sounds clearly wrong, or is a basic pattern
      the learner should fix now. "minor": small slip, meaning is clear.
    - explanation_hi: ONE short sentence in simple Hindi (Devanagari) explaining why.
