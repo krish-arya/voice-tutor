@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Asha · Spoken English Tutor</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Asha <span>spoken English tutor · बोलो, सीखो</span></h1>
+  <div id="status" class="pill">offline</div>
+</header>
+
+<section id="setup" class="card">
+  <h2>Start a practice session</h2>
+  <label>Topic
+    <select id="topic"></select>
+  </label>
+  <label>Your English level
+    <select id="level">
+      <option value="auto">Not sure, let Asha figure it out</option>
+    </select>
+  </label>
+  <button id="startBtn" class="primary">Start speaking</button>
+  <p id="setupWarn" class="warn hidden"></p>
+  <p class="hint">Allow microphone access when asked. Speak English, Hindi or Hinglish, whatever comes naturally.</p>
+</section>
+
+<main id="session" class="hidden">
+  <section class="convo">
+    <div id="log"></div>
+
+    <div id="controls">
+      <button id="micBtn" class="mic" title="Click to talk, click again to send (or press Space)">🎤</button>
+      <div class="ctl-col">
+        <div class="row">
+          <label class="toggle"><input type="checkbox" id="handsFree"> Hands-free (talk any time, even over Asha)</label>
+        </div>
+        <div class="row">
+          <input id="textInput" placeholder="…or type here and press Enter" autocomplete="off">
+          <button id="hindiBtn" title="Ask Asha to explain in Hindi">हिंदी में समझाओ</button>
+        </div>
+        <div class="row">
+          <select id="topicSwitch"></select>
+          <button id="topicBtn">Change topic</button>
+          <button id="endBtn" class="danger">End session &amp; get summary</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h3>Your level <small>(live estimate)</small></h3>
+      <div id="levelName">–</div>
+      <div class="bar"><div id="levelBar"></div></div>
+      <small id="levelHint"></small>
+    </div>
+    <div class="card">
+      <h3>What Asha remembers</h3>
+      <ul id="facts"><li class="muted">nothing yet</li></ul>
+    </div>
+    <div class="card">
+      <h3>Latency <small>(last / avg)</small></h3>
+      <table id="latency">
+        <tr><td>Speech→text</td><td id="lat-stt">–</td></tr>
+        <tr><td>LLM</td><td id="lat-llm">–</td></tr>
+        <tr><td>First audio</td><td id="lat-first">–</td></tr>
+      </table>
+    </div>
+  </aside>
+</main>
+
+<section id="summary" class="card hidden">
+  <div id="summaryBody"></div>
+  <button id="downloadBtn">Download summary (.md)</button>
+  <button id="restartBtn" class="primary">New session</button>
+</section>
+
+<audio id="player"></audio>
+<script src="/static/vad.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
