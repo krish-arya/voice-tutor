@@ -57,6 +57,18 @@ class TutorEngine:
         self.turns = TurnManager()
         self.state: SessionState | None = None
         self.dropped_events = 0  # stale events suppressed (reported in eval)
+        # client's own counter for each submission, echoed back so the browser can also
+        # discard anything that belongs to an utterance it has since replaced/interrupted
+        self._client_seq: dict[int, int | None] = {}
+
+    def _begin(self, client_seq: int | None, run: Callable[[int], Awaitable[None]]) -> int:
+        def runner(tid: int):
+            self._client_seq[tid] = client_seq
+            for old in [k for k in self._client_seq if k < tid - 20]:
+                del self._client_seq[old]
+            return run(tid)
+
+        return self.turns.begin(runner)
 
     # ------------------------------------------------------------------ io
     async def emit(self, turn_id: int | None, payload: dict) -> bool:
@@ -67,11 +79,12 @@ class TutorEngine:
                 log.info("dropped stale %s from turn %s (current %s)", payload.get("type"), turn_id, self.turns.current)
                 return False
             payload["turn_id"] = turn_id
+            payload["client_seq"] = self._client_seq.get(turn_id)
         await self._send(payload)
         return True
 
     # ------------------------------------------------------- client commands
-    async def start(self, topic: str, level: int | None) -> int:
+    async def start(self, topic: str, level: int | None, client_seq: int | None = None) -> int:
         topic = topic if topic in TOPICS else "everyday"
         self.turns.cancel()
         self.state = SessionState(topic=topic, proficiency=ProficiencyTracker.starting_at(level))
@@ -84,22 +97,22 @@ class TutorEngine:
             "level_name": LEVEL_NAMES[self.state.level],
         })
         directive = OPENING_DIRECTIVE_BEGINNER if self.state.level <= 2 else OPENING_DIRECTIVE
-        return self.turns.begin(lambda tid: self._turn(tid, directive=directive))
+        return self._begin(client_seq, lambda tid: self._turn(tid, directive=directive))
 
-    def submit_audio(self, audio: bytes, mime: str | None, duration_ms: int | None) -> int:
+    def submit_audio(self, audio: bytes, mime: str | None, duration_ms: int | None, client_seq: int | None = None) -> int:
         self._require_session()
-        return self.turns.begin(lambda tid: self._turn(tid, audio=audio, mime=mime, duration_ms=duration_ms))
+        return self._begin(client_seq, lambda tid: self._turn(tid, audio=audio, mime=mime, duration_ms=duration_ms))
 
-    def submit_text(self, text: str) -> int:
+    def submit_text(self, text: str, client_seq: int | None = None) -> int:
         self._require_session()
-        return self.turns.begin(lambda tid: self._turn(tid, text=text))
+        return self._begin(client_seq, lambda tid: self._turn(tid, text=text))
 
-    def change_topic(self, topic: str) -> int:
+    def change_topic(self, topic: str, client_seq: int | None = None) -> int:
         st = self._require_session()
         self.turns.cancel()
         st.set_topic(topic)
         st.add_note(f"[Topic changed by learner to: {topic_label(topic)}]", self.turns.current)
-        return self.turns.begin(lambda tid: self._turn(tid, directive=topic_change_directive(topic)))
+        return self._begin(client_seq, lambda tid: self._turn(tid, directive=topic_change_directive(topic)))
 
     async def interrupt(self, turn_id: int | None, played_segments: int) -> None:
         """Learner started talking (or pressed the mic) while the tutor was busy/speaking."""
@@ -110,9 +123,9 @@ class TutorEngine:
         await self.emit(None, {"type": "interrupt_ack", "turn_id": turn_id, "truncated": truncated,
                                "cancelled_processing": cancelled is not None})
 
-    def end(self) -> int:
+    def end(self, client_seq: int | None = None) -> int:
         self._require_session()
-        return self.turns.begin(self._summary_turn)
+        return self._begin(client_seq, self._summary_turn)
 
     def _require_session(self) -> SessionState:
         if self.state is None:

@@ -87,25 +87,27 @@ async def ws_endpoint(ws: WebSocket):
 
 async def handle(engine: TutorEngine, msg: dict) -> None:
     kind = msg.get("type")
+    seq = msg.get("client_seq")
+    seq = int(seq) if seq is not None else None
     if kind == "start":
         level = msg.get("level")
-        await engine.start(msg.get("topic", "everyday"), int(level) if level not in (None, "", "auto") else None)
+        await engine.start(msg.get("topic", "everyday"), int(level) if level not in (None, "", "auto") else None, seq)
     elif kind == "audio":
         audio = base64.b64decode(msg.get("data") or "")
         if len(audio) > MAX_AUDIO_BYTES:
             raise ValueError("recording too long")
-        engine.submit_audio(audio, msg.get("mime"), msg.get("duration_ms"))
+        engine.submit_audio(audio, msg.get("mime"), msg.get("duration_ms"), seq)
     elif kind == "text":
-        engine.submit_text(str(msg.get("text", "")))
+        engine.submit_text(str(msg.get("text", "")), seq)
     elif kind == "interrupt":
         await engine.interrupt(msg.get("turn_id"), int(msg.get("played_segments") or 0))
     elif kind == "change_topic":
         topic = msg.get("topic")
         if topic not in TOPICS:
             raise ValueError("unknown topic")
-        engine.change_topic(topic)
+        engine.change_topic(topic, seq)
     elif kind == "end":
-        engine.end()
+        engine.end(seq)
     elif kind == "ping":
         await engine.emit(None, {"type": "pong"})
     else:
