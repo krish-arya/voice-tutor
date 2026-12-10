@@ -255,7 +255,7 @@ class TutorEngine:
                 messages.append({"role": "system", "content": directive})
             messages.append({"role": "system", "content": JSON_REMINDER})
             t_llm = time.perf_counter()
-            reply = TutorTurn.from_dict(await self.llm.chat_json(messages, prose_key="reply"))
+            reply = TutorTurn.from_dict(await self.llm.chat_json(messages, prose_key="reply", live=True))
             metrics["llm_ms"] = _ms(t_llm)
 
             # commit point 2: analysis + tutor message (no awaits in between)
