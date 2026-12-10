@@ -11,85 +11,95 @@ Two extras beyond the brief:
 - **Mistake bank and warm-up.** Corrections are saved in your browser. The next session opens by
   asking you to retry last time's mistakes, and the report tracks your corrections across sessions.
 
-- **Backend:** Python, FastAPI + WebSocket, asyncio
-- **STT:** Deepgram Nova-3 (multilingual), with Groq Whisper as fallback
-- **LLM:** OpenAI `gpt-5.4-mini` (reasoning off), falling back to `gpt-4.1-mini`, then Groq `gpt-oss-120b`
-- **TTS:** edge-tts (Indian English + Hindi voices); Deepgram Aura optional for English
-- **Client:** a single page in plain JS (mic capture, voice activity detection, playback queue)
+**About 2 s from the end of your sentence to Asha's voice** (1.7–2.4 s measured from India, see §5),
+because every stage streams and the answer is prepared while you are still pausing.
+
+- **Backend:** Python, FastAPI + one WebSocket per learner, asyncio
+- **STT:** Deepgram Nova-3 multilingual, *live streaming*; REST (Deepgram, then Groq Whisper) as fallback
+- **LLM:** OpenAI `gpt-5.4-mini` (reasoning off, priority tier, streamed), falling back to `gpt-4.1-mini`, then Groq `gpt-oss-120b`
+- **TTS:** Deepgram Aura-2 over persistent websockets (English), OpenAI `gpt-4o-mini-tts` (Hindi), edge-tts and the browser's voice as fallbacks
+- **Client:** React 19 + TypeScript + Vite, zustand, an AudioWorklet for the mic, Web Audio for gapless playback
 
 ---
 
 ## 1. Setup
 
-Requires Python 3.11+ and Chrome or Edge (the mic, MediaRecorder and autoplay work best there).
+Requires Python 3.11+, Node 20+, and Chrome or Edge.
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # then fill in the keys
-python server.py                # -> http://127.0.0.1:8000
+
+cd web && npm install && npm run build && cd ..
+python server.py                # -> http://127.0.0.1:8000 (serves web/dist)
 ```
+
+For UI work, run `npm run dev` in `web/` (http://127.0.0.1:5173, proxies `/ws` and `/config` to the
+Python server).
 
 `.env` keys:
 
 | Key | Needed for | Where to get it |
 |---|---|---|
-| `DEEPGRAM_API_KEY` | primary speech-to-text | console.deepgram.com (free credit) |
-| `OPENAI_API_KEY` | the LLM | platform.openai.com (paid; a few dollars lasts a long time) |
-| `GROQ_API_KEY` | Whisper STT fallback, and LLM backup | console.groq.com (free tier) |
+| `DEEPGRAM_API_KEY` | live speech-to-text, English voice | console.deepgram.com (free credit) |
+| `OPENAI_API_KEY` | the LLM, Hindi voice | platform.openai.com (paid; a few dollars lasts a long time) |
+| `GROQ_API_KEY` | Whisper STT fallback, LLM backup | console.groq.com (free tier) |
 
-Either Deepgram or Groq gives you working STT. For the LLM, either OpenAI or Groq works: with no
-OpenAI key, Groq's free `gpt-oss-120b` becomes the main model (`LLM_PROVIDER` forces one; any other
-OpenAI-compatible endpoint works via `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY`). TTS needs no key, but with a Deepgram key Deepgram Aura
-becomes the automatic backup voice for English. Other optional settings: `LLM_FALLBACK_MODEL`,
-`LLM_REASONING_EFFORT` (default: lightest the model allows), `PRON_FLAG_BELOW` (default `0.70`), `TTS_ENGLISH_PROVIDER`.
+Everything degrades instead of breaking: without Deepgram, STT goes over REST to Groq Whisper and
+English TTS to OpenAI/edge; without OpenAI, Groq's `gpt-oss-120b` is the LLM and Hindi uses edge-tts.
+All optional settings are listed in [.env.example](.env.example).
 
-Scripted evaluation against the real services: `python -m scripts.eval --voice` (see section 5).
+Scripted evaluation against the real services: `python -m scripts.eval --voice` (see §5).
 
 ### Using it
-1. Pick a topic and a starting level (or "let Asha figure it out"), then press **Start speaking**.
-2. **Click the mic (or press Space)** to talk and click again to send. Clicking while Asha is talking interrupts her.
-3. **Hands-free**: tick the box and just talk. Speaking over Asha interrupts her (barge-in).
+1. Pick a situation and a starting level (or "let Asha figure it out"), then **Start talking**.
+2. **Hands-free (default):** just talk and pause when you're done. Talking over Asha interrupts her.
+3. **Tap to talk:** switch hands-free off, then tap the orb (or press Space) to start and stop.
 4. **हिंदी में समझाओ** asks for a Hindi explanation; you can also just say "samajh nahi aaya".
-5. Change topic by voice ("can we practise ordering food instead?") or with the menu.
-6. **Underlined words** in your messages are words Asha didn't hear clearly. Tap one to practise it.
-7. **End session** gives you the summary, which you can download as Markdown. Next time you start,
-   Asha opens with a warm-up on your saved mistakes (the "Warm-up ready" card on the start screen;
-   **Reset** clears it).
+5. Change the situation by voice ("can we practise ordering food instead?") or with the menu.
+6. **Underlined words** are words Asha didn't hear clearly. Tap one to practise it.
+7. The side panel shows your level, what Asha remembers about you, and where the time went in her
+   last reply. **End & report** gives the summary.
 
 ---
 
 ## 2. Architecture
 
 ```
- Browser (static/app.js, vad.js)                      Server (FastAPI, one TutorEngine per websocket)
- ─────────────────────────────────                    ──────────────────────────────────────────────
- mic ─► MediaRecorder ─► {audio, client_seq} ──WS──►  TurnManager.begin()  (cancels in-flight turn)
- VAD (hands-free / barge-in)                            │
- interrupt ─► {interrupt, turn_id, played} ──WS──►     ├─ STT   Deepgram nova-3 multi ─(fail)─► Groq Whisper
-                                                        ├─ commit #1: learner message → history
- drop events unless client_seq == latest ◄──WS──        ├─ LLM   one JSON call: reply + correction + intent
- playback queue (mp3 per sentence)                      │        + language + facts + level estimate
-   └─ fallback: browser speechSynthesis                 ├─ commit #2: mistakes, facts, level, topic, tutor msg
-                                                        └─ TTS   per-sentence, parallel, delivered in order
-                                                        every event passes engine.emit(): dropped if turn is stale
+ Browser (React)                                       Server (FastAPI, one TutorEngine per websocket)
+ ───────────────                                       ───────────────────────────────────────────────
+ AudioWorklet: 16 kHz PCM, 20 ms frames ──binary WS──► LiveSTT ──► Deepgram live socket (opened at session start)
+ energy VAD:                                             │           interim words → captions in the browser
+   start  (80 ms voice + 300 ms pre-roll) listen_start   │
+   pause  (200 ms quiet)  ───────────── listen_pause ──► Finalize → final words (~0.35 s) → SPECULATIVE turn:
+   resume (talks again)   ──────────── listen_resume ──►   cancelled, nobody saw it
+   end    (900 ms quiet)  ─────────────── listen_end ──►   released: held output starts flowing
+                                                         │
+                                                         ├─ LLM (streamed JSON) ─► FieldStream ─► SegmentPlanner
+                                                         │     a correction / sentence is spoken as soon as its
+                                                         │     JSON field is complete, not when the reply is done
+                                                         ├─ Speaker: TTS per segment, 2 in parallel, in order
+ Player: gapless Web Audio ◄─binary WS── 8-byte header ◄─┘   Aura websocket pool (en) · OpenAI TTS (hi)
+ drops frames of any turn it didn't accept                every event and frame goes through engine.emit():
+ client_seq filter on every JSON event                    dropped if its turn is no longer current
 ```
 
 | File | Responsibility |
 |---|---|
-| `server.py` | HTTP + websocket, message validation, wiring |
-| `tutor/engine.py` | the turn pipeline, commit points, emitting events |
-| `tutor/turns.py` | turn ids, task cancellation, the stale check |
-| `tutor/session.py` | conversation state: history, learner facts, mistakes, latencies |
-| `tutor/prompts.py` | system prompt, topic scenarios, per-level speaking style |
-| `tutor/schema.py` | the LLM's JSON contract + defensive parsing |
-| `tutor/corrections.py` | which corrections are spoken, and how a turn's audio is assembled |
-| `tutor/proficiency.py` | running level estimate |
-| `tutor/summary.py` | end-of-session report |
-| `tutor/pronunciation.py` | which low-confidence words to flag, and checking a practice attempt |
-| `tutor/stt.py`, `tts.py`, `llm.py` | provider clients with timeouts, retries and fallbacks |
-| `static/` | the client |
+| `server.py` | HTTP + websocket (binary audio in, JSON + binary audio out), wiring, serves `web/dist` |
+| `tutor/engine.py` | the orchestration: listening, speculation, turns, commit points, emitting |
+| `tutor/stt_live.py` | Deepgram streaming connection, Finalize bookkeeping, dropped-word repair, REST fallback |
+| `tutor/jsonstream.py` | incremental parser for the LLM's streamed JSON |
+| `tutor/corrections.py` | which corrections are spoken; turns the JSON stream into speakable segments |
+| `tutor/speaker.py` | per-segment TTS, prefetch, ordered binary delivery |
+| `tutor/turns.py` | turn ids, cancellation, held output, the stale check |
+| `tutor/tts.py`, `llm.py`, `stt.py` | provider clients: pools, warm-up, timeouts, fallbacks |
+| `tutor/session.py`, `prompts.py`, `schema.py`, `proficiency.py`, `summary.py`, `pronunciation.py` | learner state, prompts, JSON contract, level, report, word flags |
+| `web/src/lib/client.ts` | the browser half of the protocol: socket, mic → VAD → events, playback, stale filter |
+| `web/src/lib/{mic,player,bank}.ts`, `web/public/mic-worklet.js` | capture + VAD, gapless player, mistake bank |
+| `web/src/components/` | setup, session (conversation, dock, side panel, latency waterfall), practice sheet, report |
 
 ---
 
@@ -97,233 +107,216 @@ Scripted evaluation against the real services: `python -m scripts.eval --voice` 
 
 | Job | Choice | Why |
 |---|---|---|
-| Speech-to-text | **Deepgram Nova-3, `language=multi`** | Handles Hindi↔English code-switching inside one utterance ("mera experience customer support mein hai"), which is how learners actually talk. Fast on short clips. |
-| STT fallback | **Groq `whisper-large-v3-turbo`** | Free and good at Hindi. Used automatically if Deepgram errors or times out. Known Whisper silence hallucinations ("Thank you.") are filtered out. |
-| LLM | **OpenAI `gpt-5.4-mini`**, reasoning effort `none` | ~1.4–2.2 s for a full JSON turn, solid Hindi/Hinglish, and well under a cent per turn. In a side-by-side on a tutor-style prompt it matched `gpt-4.1` on correction quality and beat `gpt-4o-mini` and `gpt-5.4-nano` (the nano model replied in Hinglish instead of English). It also follows persona details that gpt-oss kept missing (feminine Hindi forms). |
-| LLM fallbacks | **`gpt-4.1-mini`, then Groq `gpt-oss-120b`** | Tried in order on a rate limit, an outage, a bad key or running out of OpenAI credit. During a live turn each attempt is capped at 7 s, so a stalled request moves on instead of leaving the learner waiting. Without an OpenAI key, Groq is the main provider (`gpt-oss-120b` → `gpt-oss-20b`); the project started there, but the free tier's 8k tokens/minute cap was easy to hit at ~2k tokens per turn. |
-| TTS | **edge-tts: `en-IN-NeerjaNeural` + `hi-IN-SwaraNeural`** | Free neural voices. An Indian-English accent is easier for the target learner to follow, and the Hindi voice is from the same family so the switch isn't jarring. Speaking rate slows down at A1/A2. |
-| TTS backup | Deepgram Aura (`aura-2-thalia-en`) | Used automatically for English when edge fails. After an edge failure, English goes straight to Aura for 60 s (a small circuit breaker), so every sentence doesn't pay for edge's retries. Aura has no Hindi voice, so Hindi stays on edge, and the browser's own voice is the last resort. `TTS_ENGLISH_PROVIDER=deepgram` makes Aura primary. |
+| Speech-to-text | **Deepgram Nova-3, `language=multi`, live websocket** | Handles Hindi↔English code-switching inside one utterance. Streaming means the audio is already transcribed while the learner talks; `Finalize` returns the last words ~0.35 s after they stop (REST took ~1.9 s from India). |
+| STT fallback | Deepgram REST, then **Groq `whisper-large-v3-turbo`** | Each utterance keeps its audio, so if the socket drops mid-sentence the same audio goes over REST and the learner never notices. |
+| LLM | **OpenAI `gpt-5.4-mini`**, reasoning `none`, `service_tier=priority`, streamed | Fastest first token of the models measured on the real prompt (median ~0.76 s vs 0.8–1.1 s for `gpt-4.1-mini`, `gpt-5.4-nano`, `gpt-4.1-nano`), solid Hindi/Hinglish, follows persona details (feminine Hindi forms). |
+| LLM fallbacks | `gpt-4.1-mini`, then Groq `gpt-oss-120b` | On a rate limit, an outage, a bad key, no credit, or no first token within 4.5 s. |
+| English voice | **Deepgram Aura-2 (`aura-2-thalia-en`) over persistent websockets** | ~0.35 s to first audio (OpenAI TTS: ~0.68 s; REST: ~1.1 s). |
+| Hindi voice | **OpenAI `gpt-4o-mini-tts`** with Indian-accent instructions | Aura has no Hindi voice. Streams PCM. |
+| Voice fallbacks | edge-tts (Indian English / Hindi neural voices), then the browser's `speechSynthesis` | A 60 s circuit breaker skips a provider that just failed, so every sentence doesn't pay for its timeout. |
 
-**Why FastAPI + a custom page instead of Streamlit/Gradio:** interruption handling is the core of this
-task. Streamlit reruns the whole script on every interaction and can't stop audio mid-sentence or keep
-a socket open to cancel work. A websocket plus about 600 lines of plain JS gives real barge-in, and
-playback stops instantly without waiting for a server round trip.
+**Why FastAPI + a custom React client instead of Streamlit/Gradio:** interruption and latency are the
+core of this task. That needs a socket that streams raw audio both ways, cancels work mid-flight, and
+stops playback in the browser without a round trip.
 
 ---
 
 ## 4. Design decisions
 
-### 4.1 One LLM call per turn, structured output
-Each turn makes a single JSON-mode call that returns the reply *and* the analysis: `correction`,
-`intent` (answer / question / change_topic / confused / end), `learner_language`, `say_it_in_english`,
-`hindi_help`, `learner_facts` and `level_estimate`. Two calls (one to analyse, one to reply) would add
-roughly 0.5–1 s per turn, which a voice product can't afford. Parsing is defensive (`schema.py`):
-code fences are stripped, enums clamped, and no-op "corrections" that only change punctuation are
-dropped. Broken JSON gets one retry.
+### 4.1 Latency: what happens in the ~2 s after the learner stops
 
-The trade-off is that JSON can't be streamed sentence by sentence into TTS. To reduce the gap, the
-reply is split into sentences that are synthesised **in parallel** and delivered **in order**, so the
-first sentence plays while the rest are still being generated.
+Measured per turn (the side panel draws this as a waterfall):
+
+| Step | Time after the last word | How |
+|---|---|---|
+| VAD says "pause" | 200 ms | browser energy VAD |
+| Final words | ~540 ms | `Finalize` on the live socket (audio was already there) |
+| LLM first token | ~1.3 s | request starts *at the pause*, speculatively; prompt cached; priority tier; warm connection |
+| First speakable segment | +0.1 s | parsed out of the streaming JSON, not after the whole reply |
+| First audio byte | +0.35 s | Aura websocket already open at the right speed |
+| Learner hears Asha | **~1.8–2.0 s** | released at 900 ms of silence, so nothing is spoken over a thinking pause |
+
+The pieces that made the difference (6.3 s → ~2 s):
+- **Speculation.** At 200 ms of silence the server asks Deepgram for the final words and starts the
+  whole turn (LLM, TTS) with all output *held*. If the learner keeps talking (`resume`), the turn is
+  cancelled and nobody ever saw it. If they're done (`end`, 900 ms), the held events and audio are
+  released at once. A long, learner-friendly end-of-turn wait therefore costs nothing. Speculation
+  starts only from Deepgram's *final* words: interim results lag ~1 s and nearly always miss the
+  last words.
+- **Streaming JSON → speech.** The LLM still returns one JSON object (reply + analysis), but keys are
+  ordered for speech and parsed incrementally (`jsonstream.py`). A spoken correction starts as soon as
+  `correction.corrected` is complete; reply sentences start as they're finished; the first one may be
+  as short as "Thanks.".
+- **Prompt caching:** the long static system prompt comes first and the dynamic context last, with a
+  stable `prompt_cache_key`.
+- **Nothing on the critical path opens a connection.** Deepgram live opens at session start (1–3 s
+  from India); LLM and TTS connections are warmed at boot and every 25 s.
+
+Things found by measuring, not guessing:
+- **Aura holds back the last sentence** of a text: ~560 ms to first audio for "Thanks." but ~310 ms
+  for "Thanks. " with a trailing space. Same audio. One character, −250 ms on every turn.
+- **Aura's speed is per socket**, and sockets were pre-warmed at 1.0 while A2 learners hear 0.9, so
+  every session's first sentence paid a handshake. Warm-up now uses the learner's speed.
+- **Deepgram allows 20 `Flush` per TTS socket per minute.** The 21st never gets a `Flushed`, so the
+  sentence hung for 5 s. The pool is shared by all learners, so this would have hit under real load.
+  Each socket now counts its flushes in a sliding window, retires itself at 18, and a spare is opened
+  in the background.
+- **Waiting for a Finalize by stream time** sometimes waited out the 1.5 s timeout, because Deepgram's
+  answer covers 10–40 ms less than was sent. It now counts answers (exactly one per Finalize).
+- **Streaming Nova-3 sometimes drops the last word** ("…the salary was very" for "…very less."), and no
+  later message brings it back. On a correct transcript the last word ends 0.07–0.24 s *after* the
+  voice energy does; on a dropped word, the voice runs ~0.3 s past it. When that happens, just the
+  audio after the last word is resent on the live socket with silence behind it (~0.3 s), with REST
+  (~2 s) as the fallback. Normal turns pay nothing.
 
 ### 4.2 Interruptions and stale responses (section E of the brief)
-All three scenarios are handled:
 
 | Scenario | What happens |
 |---|---|
-| **Learner talks over Asha** (mic click or hands-free VAD) | The client stops audio immediately (no round trip) and sends `interrupt{turn_id, played_segments}`. The server cancels any remaining TTS tasks and **rewrites the tutor's history entry to only the sentences the learner actually heard**, plus "[learner interrupted me here]", so the LLM doesn't assume they heard the rest. |
-| **Learner changes the question while Asha is thinking** | The new utterance starts a new turn, which `task.cancel()`s the old one mid-STT/LLM. The first question stays in history unanswered, and the prompt tells the LLM to answer the latest message using the earlier one as context. |
-| **Learner switches to Hindi/Hinglish mid-conversation** | Understood as usual. Asha says "In English, you can say: …" and answers the content. It's logged as a Hindi switch, not a mistake. |
+| **Learner talks over Asha** (voice or tap) | The browser stops audio immediately and sends `interrupt{turn_id, played_segments}`. The server cancels the turn (LLM and TTS) and **rewrites Asha's history entry to only the segments the learner heard**, plus "[learner interrupted me here]". |
+| **Learner pauses, then keeps talking** | The speculative answer for the first half is cancelled; its output was held, so nothing reached the browser. |
+| **Learner changes the question while Asha is thinking** | The new utterance starts a new turn, which cancels the old one mid-LLM. The prompt tells the LLM to answer the latest message using the earlier one as context. |
+| **Learner switches to Hindi/Hinglish** | Understood as usual. Asha says "In English, you can say: …" and answers the content. Logged as a Hindi switch, not a mistake. |
 
-**How stale output is prevented, in two independent layers:**
-1. **Server:** `TurnManager` keeps a generation counter. Every event goes through
-   `TutorEngine.emit(turn_id, …)`, which drops it unless `turn_id` is still current. Cancelling
-   the task also stops the network calls themselves, so no tokens or audio are wasted.
-2. **Client:** every submission carries `client_seq`, which the server echoes on every event of that
-   turn. The client ignores any event whose `client_seq` isn't its latest. An interrupt bumps
-   `client_seq` too, so audio already in flight on the socket is never played.
+**Stale output is prevented in three independent layers:**
+1. **Server:** every JSON event and audio frame goes through `TutorEngine.emit()`, which drops it unless
+   its turn is still current. Cancelling the task also stops the network calls.
+2. **Client, JSON:** every submission carries `client_seq`, echoed on every event of that turn; the
+   client ignores anything that isn't for its latest submission. An interrupt bumps it too.
+3. **Client, audio:** every binary frame carries its server turn id in an 8-byte header; frames are
+   played only for the turn whose events were accepted.
 
-**Consistency under cancellation:** state is changed only at two commit points, and never across an
-`await`. Cancelled during STT, nothing is committed. Cancelled during the LLM, only the learner's
-message is kept. After the LLM, the analysis and tutor message are committed together, so a cancelled
-turn can never leave half-written state.
+**Consistency under cancellation:** state changes only at two commit points, never across an
+`await`. The learner's message is committed when the turn is *released* (never for a speculative turn
+that gets cancelled); the analysis and Asha's message are committed together when the LLM finishes. An
+interrupt before that stores only the segments the learner heard.
 
 ### 4.3 Conversational memory
 - A **rolling window** of the last 16 messages goes to the LLM verbatim.
-- **Learner facts** (name, target job, experience, food preferences…) are extracted by the LLM each
-  turn and stored as key/values. They're injected into the system prompt, so they survive after the
-  turn that mentioned them scrolls out of the window. The panel on the right shows them live.
+- **Learner facts** (name, target job, experience, food preferences…) are extracted every turn,
+  stored as key/values and injected into the prompt, so they outlive the window. The side panel shows them.
 - Topic changes are recorded as notes in the history and as a list of visited topics.
 
 ### 4.4 Correcting without killing the conversation
-The LLM picks **at most one** mistake per turn and rates it minor or major. The policy in
-`corrections.py` then decides whether it is *spoken*:
+The LLM picks **at most one** mistake per turn and rates it minor or major. `corrections.py` decides
+whether it is *spoken*:
 - minor → shown on screen only
-- learner is confused / asking a question / changing topic → shown only (don't pile on)
-- a correction was already spoken last turn → shown only (give them a break)
-- otherwise → spoken: a one-line Hindi explanation, then "A better way to say it: …"
+- learner is confused / asking a question / changing topic → shown only
+- a correction was already spoken last turn → shown only
+- otherwise → spoken first: "A better way to say it: …", then a one-line Hindi explanation, then the reply
 
-Every correction, spoken or not, goes into the summary. The UI shows *why* a correction wasn't spoken.
+The decision is made the moment the correction's fields arrive in the stream, so a spoken correction
+is the first thing the learner hears. Every correction goes into the summary; the card says whether
+Asha said it or noted it quietly, and lights up while she says it.
 
 ### 4.5 Adaptive difficulty
-`proficiency.py` keeps a 1–5 score (A1–C1). Each learner turn blends the LLM's estimate for that
-message (65%) with simple heuristics (answer length, Hindi usage, major errors), using an exponential
-moving average. The **discrete level** only changes once the score has been past the boundary for two
-turns in a row. This stops it flip-flopping, and one lucky sentence doesn't promote anyone. A level
-change:
-- rebuilds the system prompt with that level's style: vocabulary, maximum sentence length, and
-  question type (yes/no → wh- → opinions → hypotheticals → justify/persuade)
-- changes the TTS speed (slower at A1/A2)
-- shows a visible "Level up: A2 → B1 …" event in the conversation (requirement D)
+`proficiency.py` keeps a 1–5 score (A1–C1): the LLM's per-message estimate (65%) blended with
+heuristics (answer length, Hindi usage, major errors) in an exponential moving average. The level only
+changes after two turns past a boundary. A change rebuilds the prompt's speaking style (vocabulary,
+sentence length, question type), slows or speeds the voice, and shows "Level up: A2 → B1" in the chat.
 
 ### 4.6 Session summary
-The factual parts (mistakes table, corrected sentences with Hindi explanations, Hindi switches, level
-trajectory) are rendered **directly from session state**, so they can't be hallucinated. The LLM
-writes only the judgement parts: three specific practice items tied to the learner's actual errors,
-strengths, and an indicative assessment. If that call fails, a heuristic fallback still produces all
-sections.
+The factual parts (mistakes table, corrections with Hindi explanations, Hindi switches, level
+trajectory) are rendered **from session state**, so they can't be hallucinated. The LLM writes only
+the judgement: three practice items tied to the learner's actual errors, strengths, and an indicative
+assessment. If that call fails, a heuristic fallback still fills every section.
 
 ### 4.7 Error handling
 | Failure | Behaviour |
 |---|---|
-| Recording empty / too short / silence | Rejected on the client and the server, with "I didn't catch that…" and nothing committed |
-| Deepgram error/timeout | Falls back to Groq Whisper automatically |
-| LLM timeout / 5xx | One retry, then the next route (main → fallback model → Groq); a live turn caps each attempt at 7 s. If every route fails, a friendly error. The learner's message is kept, so speaking again just works |
-| LLM rate limit / out of credit (429) / bad key | Switch to the next route; if every route is rate-limited, wait for `retry-after` (≤ 6 s) once |
-| Invalid JSON from the LLM | Groq can reject bad JSON server-side (`json_validate_failed`). The rejected text is recovered from the error if possible; otherwise retry once without JSON mode. If the model answers in plain prose twice, the prose is used as the reply and that turn's analysis is skipped |
-| TTS failure | edge retried (6 s per attempt), then Deepgram Aura for English, then the browser's own speech synthesis |
-| Missing API keys | Shown on the start screen and in error messages |
-| Bad websocket message / audio over 6 MB | Error event; the session stays alive |
-| Socket closes mid-turn | Running turn is cancelled |
+| Silence / too short | "I didn't catch that…", nothing committed |
+| Deepgram live socket drops mid-utterance | That utterance's buffered audio goes to REST STT (Deepgram, then Groq Whisper); the socket reconnects in the background |
+| Deepgram drops the last word | Detected from the audio, recovered (§4.1) |
+| LLM: no first token in 4.5 s, 5xx, 429, bad key, no credit | Next route (main → fallback model → Groq). Priority tier refused → retried on standard. If every route fails, a friendly error; the learner's words are kept |
+| LLM stream breaks after Asha started speaking | Keeps what was said |
+| Invalid JSON | Falls back to a non-streamed JSON call if nothing was spoken yet; prose without JSON is used as the reply |
+| TTS failure before the first byte | Next provider (Aura ws → Aura REST → OpenAI → edge), then the browser's voice for that segment |
+| TTS flush limit | Avoided by the pool; an `EXCESSIVE_FLUSH` warning fails over instead of hanging |
+| Missing API keys | Shown on the start screen |
+| Socket closes | Running turn cancelled; the page reconnects and says so |
 
 ### 4.8 Pronunciation spotlight
-Deepgram returns a confidence score for every word. When a learner says a word Deepgram is unsure
-about, that is often a pronunciation problem (or mumbling or noise). `pronunciation.py` flags at most
-three such words per message. It skips Hindi words, very short words and very common words, whose low
-scores are mostly noise. The threshold is 0.70, adjustable with `PRON_FLAG_BELOW`.
-
-- The flagged words are underlined in the learner's bubble. Tapping one opens a small practice
-  sheet. Asha says the word twice at -35% speed (cached after the first time).
-- **Say it** records just that word (max 3.5 s) and sends it through the same STT. It passes if the
-  target word comes back with confidence ≥ 0.80.
-- These requests run **beside** the conversation, not as turns. They never cancel or delay Asha's
-  reply, and the stale-response logic is untouched.
-- The report gets a "Words to practise saying" table, with how clearly each word was heard and
-  whether the learner later said it clearly.
-
-This is deliberately worded as "Asha wasn't sure she heard this clearly", **not** as a pronunciation
-score. STT confidence is a proxy: no phonemes are compared, and a noisy room lowers it too. With
-the Whisper fallback there are no per-word scores, so nothing is flagged.
+Deepgram returns a confidence score for every word. `pronunciation.py` flags at most three
+low-confidence words per message (threshold 0.70, `PRON_FLAG_BELOW`), skipping Hindi words, very
+short words and very common words. Tapping one opens a practice sheet: Asha says it slowly, the
+learner says it, and it streams through the same live STT. It passes at confidence ≥ 0.80. This runs
+beside the conversation and never cancels a turn. It is worded as "Asha wasn't sure she heard this
+clearly", **not** as a pronunciation score: STT confidence is a proxy.
 
 ### 4.9 Mistake bank and warm-up (memory across sessions)
-- Every correction is saved in the browser's `localStorage` **when it happens**, so closing the tab
-  mid-session loses nothing. Repeating an old mistake marks it unfixed again.
-- On **Start**, the client sends up to two unfixed mistakes, serious ones and the most recent first,
-  with the `start` message. The server sanitises them, since this is user-controlled storage.
-- Asha opens with "Last time you said …, can you say it correctly now?". While a warm-up item is
-  pending, the system prompt gets a short warm-up section, and the LLM returns
-  `review_result: fixed | not_yet` in the same single JSON call. If it leaves the field out, a token
-  overlap check decides. Asha praises the learner, or says the correct sentence once, then moves on
-  to the next item or into the scenario.
-- On a warm-up turn the regular correction is shown, not spoken, so the learner doesn't hear the
-  same fix twice.
-- The report adds "Warm-up: mistakes from last time (x/y fixed)". The client draws a
-  corrections-per-session chart and tiles for fixed / still in the bank / words now said clearly.
-
-No account or database is needed for this. The trade-off is that the bank is per browser.
+Every correction is saved in `localStorage` when it happens. On **Start**, up to two unfixed mistakes
+(serious and recent first) are sent with the `start` message; the server sanitises them. Asha opens
+with "Last time you said …, can you say it correctly now?", the LLM returns `review_result` in the same
+JSON, and the report adds "Warm-up: x/y fixed" plus a corrections-per-session chart. No account or
+database is needed; the trade-off is that the bank is per browser.
 
 ---
 
 ## 5. Evaluation
 
-`python -m scripts.eval --voice` runs one continuous session against the real services. Each learner
-line is synthesised with a *different* voice and pushed through Deepgram, so the whole voice loop is
-measured. Cases:
+`python -m scripts.eval --voice` runs one continuous session against the real services through the
+same streaming path as the browser. Each learner line is synthesised with a *different* voice
+(OpenAI `ash`, Indian accent), resampled to 16 kHz and streamed in real time in 20 ms frames, with the
+same `pause` / `resume` / `end` events the browser VAD sends. Cases:
 
-1. Basic grammar mistake: *"Yesterday I go to the office and I meet my manager for discuss my project."*
-2. Word-choice mistake: *"…the salary was very less."*
+1. Grammar: *"Yesterday I go to the office and I meet my manager for discuss my project."*
+2. Word choice: *"…the salary was very less."*
 3. Hinglish: *"Actually mera experience customer support mein hai, maine teen saal kaam kiya hai."*
 4. Doesn't understand: *"Sorry, I did not understand. Aap kya puchh rahe ho? Samajh nahi aaya."*
 5. Topic change: *"Can we stop the interview now? I want to practise ordering food at a restaurant."*
-6. Correct sentence, which should **not** be corrected out loud
-7. Memory: *"…do you remember what work experience I told you about?"*
-8. Interruption: a second question sent 150 ms after the first; the first answer must never be delivered
-
-Each case is checked automatically, and `eval/results.md` gets the full transcript and latency averages.
+6. Correct sentence, which must **not** be corrected out loud
+7. **Thinking pause mid-sentence:** *"For dessert I want something cold, … maybe a mango kulfi."* The
+   speculative answer to the first half must be thrown away; exactly one answer, to the whole sentence
+8. Memory: *"…do you remember what work experience I told you about?"*
+9. New question 150 ms after the first: the first answer must never be delivered
+10. **Barge-in:** talk over Asha's answer; nothing more of it may arrive, and her history must keep only what was heard
 
 ### Results
 
-Run on 10 Dec 2026 in `--voice` mode (learner TTS → Deepgram → gpt-5.4-mini → TTS), over a home
-connection in India:
+10 Dec 2026, `--voice`, home connection in India: **10/10 passed.**
 
-- Test cases handled correctly: **8/8**
-- Average latency: STT **1934 ms**, LLM **1753 ms**, end of learner speech → first tutor audio
-  **6289 ms** (min 4920, max 7290)
-- The same eval on Groq `gpt-oss-120b` also passed 8/8 with a faster LLM step (1172 ms, first audio
-  5257 ms). OpenAI is ~0.6 s slower per turn but has no 8k tokens/minute cap and follows the prompt
-  more closely, so it is the default.
-- What else came up while getting there:
-  - **A slow request.** One OpenAI call took 12.9 s (every other call was under 2.6 s). That led to
-    the 7 s per-attempt cap for live turns, after which the next route answers.
-  - **Correcting the transcript instead of the learner.** Deepgram heard "lassi" as "lussy", and the
-    model corrected it out loud as a vocabulary mistake (case 6 failed). The prompt now says the
-    learner spoke and only a transcript is visible, so spelling and oddly transcribed Indian words
-    are never corrected. The next run passed.
-  - **Rate limits and broken JSON (on Groq).** Earlier runs failed cases 7 and 8. Groq's
-    8k-tokens/minute cap was hit, and gpt-oss sometimes answered in plain prose, which Groq rejects
-    as invalid JSON. Both are handled (section 4.7).
-  - **Unreliable voice service.** On this connection, edge-tts drops connections now and then. One
-    earlier run had a 19.9 s first-audio outlier while edge hung until its timeout. The 6 s timeout
-    plus the Aura backup brought the worst case down to 6.9 s.
-  - **Case 4 (confused).** On gpt-oss the Hindi help sometimes used the masculine form ("पूछ रहा
-    हूँ") even though the prompt says Asha is female. gpt-5.4-mini gets it right ("पूछ रही हूँ").
-  - **Case 2.** "very less" was rated a *minor* mistake, so it was shown but not spoken. That is
-    the policy working as designed, though a teacher might call it major.
-- Live end-to-end session over the real websocket (not part of the eval script). The warm-up item
-  was judged fixed. The word-practice check for "analyst" passed at confidence 1.0, and the slow
-  word audio arrived.
+| Latency (server side: last speech frame → first audio byte out) | |
+|---|---|
+| End of learner speech → first audio | **2025 ms** mean (median 1969, min 1701, max 2400) |
+| Speech end → final transcript | 584 ms mean (median 541) |
+| LLM time to first token | 799 ms mean (median 758) |
+| TTS time to first byte | 393 ms mean (median 346) |
+
+In a real browser (Chrome with a recorded learner clip as the microphone), the client-measured
+"learner stopped → Asha's voice started" was **1.83 s** for the same grammar sentence.
+
+How it got there:
+
+| Version | End of speech → first audio |
+|---|---|
+| Record → upload → REST STT → whole JSON → TTS per sentence (edge) | 6.3 s mean (4.9–7.3) |
+| Live STT, streamed LLM → segments, Aura websocket, speculation | 2.4 s mean (1.8–3.0, one 4.1 s outlier) |
+| + trailing-space trick, flush-limit pool, speed-aware warm-up, Finalize ack counting | **2.0 s mean (1.7–2.4)** |
+
+What the eval caught along the way:
+- **"…the salary was very"**: streaming STT dropped "less", the exact word the vocabulary case is about.
+  Found because the eval prints what was heard; fixed with the dropped-tail repair (§4.1).
+- **A 5 s stall** after ~20 sentences: Deepgram's TTS flush limit (§4.1).
+- **Correcting the transcript instead of the learner**: Deepgram heard "lassi" as "lassie" and the
+  model "corrected" it. The prompt now says only a transcript is visible; it is at most noted quietly.
 - Full report: [eval/results.md](eval/results.md)
 
-### Limitations found
-- **Turn-taking is not streaming.** STT runs on the finished recording and the LLM reply is not
-  streamed, so latency is roughly STT + LLM + first-sentence TTS.
-- **The energy VAD is basic.** In a noisy room hands-free mode can trigger on background noise, and
-  the first ~150 ms of an utterance can be clipped. Push-to-talk is the reliable mode.
-- **Echo:** barge-in relies on the browser's echo cancellation, so with speakers at high volume Asha
-  can occasionally interrupt herself. Headphones fix it.
-- **The level estimate is indicative.** It's based on a handful of short turns and an LLM's
-  judgement, not a calibrated test.
-- **STT "corrects" learners:** smart formatting sometimes fixes small grammar slips before the LLM
-  sees them, so some errors are never detected.
-- **Pronunciation feedback is a proxy.** It uses STT word confidence, not phoneme-level scoring.
-  A clear-but-wrong pronunciation that STT still recognises won't be flagged, and noise can flag a
-  word that was said fine. A real mispronunciation can also be "auto-corrected" by STT into the
-  intended word.
-- **Paid LLM.** OpenAI is the default and costs money (well under a cent per turn). When the credit
-  runs out, the app quietly falls back to Groq's free tier, which allows 8k tokens per minute per
-  model.
-- **Most latency is network.** From this connection, Deepgram's REST endpoint takes ~1.5–2 s even
-  for short clips, and edge-tts ~2 s for the first sentence.
-- **State is in memory, per websocket.** Reloading the page loses the current session (the mistake
-  bank survives, because it is saved as it happens). The bank is per browser, and clearing site data
-  clears it.
-- edge-tts is an unofficial endpoint. It works well, but it can change without notice (it already
-  needed a version bump once during development).
+### Limitations
+- **The LLM is now the biggest step** (~0.7–1.3 s to first token, with occasional 2 s outliers). The
+  next win is a smaller, faster model for the first sentence, or a realtime speech-to-speech model.
+- **The energy VAD is basic.** A noisy room can trigger hands-free mode; tap-to-talk is the reliable mode.
+- **Echo:** barge-in relies on the browser's echo cancellation; with loud speakers Asha can interrupt
+  herself. Headphones fix it.
+- **Two voices.** English (Aura) and Hindi (OpenAI) are different voices, because Aura has no Hindi.
+  Using OpenAI for both is one setting (`TTS_ENGLISH_PROVIDER=openai`) at ~0.3 s more per turn.
+- **The level estimate is indicative**, from a handful of short turns.
+- **STT "corrects" learners:** smart formatting sometimes fixes small grammar slips before the LLM sees them.
+- **Pronunciation feedback is a proxy** (STT word confidence, not phoneme scoring).
+- **State is in memory, per websocket.** Reloading loses the current session (the mistake bank survives).
 
 ### What I'd improve next
-1. Streaming everywhere: Deepgram live websocket STT with endpointing, streaming LLM output split
-   into reply and analysis, and sentence-level TTS as tokens arrive. That would bring the first audio
-   to roughly 1 s.
-2. A neural VAD (Silero in the browser via ONNX) for robust barge-in and no clipped starts.
-3. Move the mistake bank server-side (SQLite + a learner id) so it follows the learner across
-   devices, and schedule warm-up items with spaced repetition instead of "most recent first".
-4. Real pronunciation scoring: forced alignment against the target word's phonemes (e.g. a
-   wav2vec2 phoneme model) instead of STT confidence.
-5. A labelled set of 50+ learner utterances to measure correction precision/recall and tune the
-   minor/major policy.
-
----
-
-## 6. AI tools used
-This project was built with help from **Claude Code** (Anthropic) as a coding assistant, for
-scaffolding, writing code, and debugging. Architecture and design decisions are described
-above; I can explain, modify and debug any part of the code.
+1. A neural VAD (Silero via ONNX in the AudioWorklet) for robust hands-free mode in noisy rooms.
+2. Try a realtime speech-to-speech model for the conversational reply, keeping this pipeline for analysis.
+3. Server-side mistake bank (SQLite + learner id) with spaced repetition.
+4. Real pronunciation scoring (forced alignment against the target word's phonemes).
+5. A labelled set of 50+ learner utterances to measure correction precision/recall.
