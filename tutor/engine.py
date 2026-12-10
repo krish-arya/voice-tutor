@@ -188,9 +188,13 @@ class TutorEngine:
         except STTError as e:
             await self.emit(tid, {"type": "error", "where": "stt", "message": f"{e}. You can also type your answer."})
         except (LLMError, ValueError) as e:
+            # the learner's message (if any) is already in history, so simply speaking again works
             log.warning("llm failure on turn %s: %r", tid, e)
+            detail = str(e) if isinstance(e, LLMError) else "unexpected reply format"
             await self.emit(tid, {"type": "error", "where": "llm",
-                                  "message": "The tutor couldn't answer just now (AI service problem). Please say that again."})
+                                  "message": f"Asha couldn't answer just now ({detail}). Please say that again."})
+        except TimeoutError:
+            await self.emit(tid, {"type": "error", "where": "timeout", "message": "That took too long. Please try again."})
         except Exception:
             log.exception("unexpected failure in turn %s", tid)
             await self.emit(tid, {"type": "error", "where": "server", "message": "Something went wrong. Please try again."})
