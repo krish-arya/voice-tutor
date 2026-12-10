@@ -4,3 +4,6 @@ __pycache__/
 .env
 *.pdf
 eval/*.json
+web/node_modules/
+web/dist/
+.vercel/
