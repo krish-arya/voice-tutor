@@ -91,7 +91,7 @@ Scripted evaluation against the real services: `python -m scripts.eval --voice` 
 
 **Why FastAPI + a custom page instead of Streamlit/Gradio:** interruption handling is the core of this
 task. Streamlit reruns the whole script on every interaction and can't stop audio mid-sentence or keep
-a socket open to cancel work. A websocket plus about 400 lines of plain JS gives real barge-in, and
+a socket open to cancel work. A websocket plus about 600 lines of plain JS gives real barge-in, and
 playback stops instantly without waiting for a server round trip.
 
 ---

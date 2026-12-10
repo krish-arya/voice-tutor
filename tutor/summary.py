@@ -114,6 +114,7 @@ def render_markdown(st: SessionState, data: dict, fb: dict) -> str:
         "# Session summary",
         "",
         f"**Topics:** {', '.join(data['topics'])} · **Your turns:** {st.learner_turns} · **Duration:** ~{mins} min",
+        "",
         f"**Level (indicative):** {data['level_start']} → {data['level_end']}",
         "",
         "## Mistakes and corrections",
