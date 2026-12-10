@@ -1,0 +1,20 @@
+# Render blueprint for the backend (Render dashboard -> New -> Blueprint -> pick this repo).
+# The Docker image serves the API + websocket (and the UI too, so the Render URL works on its own).
+services:
+  - type: web
+    name: voice-tutor-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    region: singapore        # closest Render region to learners in India
+    plan: free               # free sleeps after 15 min idle (~1 min cold start); "starter" doesn't
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DEEPGRAM_API_KEY
+        sync: false          # asked for in the dashboard, never stored in git
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false          # the Vercel URL(s), e.g. https://voice-tutor.vercel.app,https://voice-tutor-*.vercel.app

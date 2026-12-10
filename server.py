@@ -35,9 +35,11 @@ log = logging.getLogger("server")
 WEB = Path(__file__).parent / "web" / "dist"
 MAX_FRAME_BYTES = 64 * 1024          # one mic frame is 640 bytes; anything this big is not a frame
 WORD_RE = re.compile(r"^[A-Za-z][A-Za-z'-]{0,39}$")
-# When the UI is hosted elsewhere (e.g. Vercel), list its origin(s) here. Every websocket session spends
-# API credit, so other sites must not be able to open one. Empty = same-origin only (the default setup).
+# When the UI is hosted elsewhere (e.g. Vercel), list its origin(s) here, comma-separated; "*" works
+# inside a host name for preview deploys (https://voice-tutor-*.vercel.app). Every websocket session
+# spends API credit, so other sites must not be able to open one. Empty = same-origin only.
 ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+ORIGIN_RE = re.compile("^(?:" + "|".join(re.escape(o).replace(r"\*", "[a-z0-9-]*") for o in ALLOWED_ORIGINS) + ")$")     if ALLOWED_ORIGINS else None
 
 # shared, stateless clients (connection pools); all per-learner state lives in TutorEngine
 llm = LLMClient(settings)
@@ -57,9 +59,9 @@ async def lifespan(_app: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title="Asha · voice English tutor", lifespan=lifespan)
+app = FastAPI(title="Riya · voice English tutor", lifespan=lifespan)
 if ALLOWED_ORIGINS:
-    app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["GET"], allow_headers=["*"])
+    app.add_middleware(CORSMiddleware, allow_origin_regex=ORIGIN_RE.pattern, allow_methods=["GET"], allow_headers=["*"])
 
 
 def _origin_ok(ws: WebSocket) -> bool:
@@ -67,7 +69,7 @@ def _origin_ok(ws: WebSocket) -> bool:
     if not origin:
         return True  # not a browser (scripts, health checks)
     host = ws.headers.get("host", "")
-    return origin.split("://", 1)[-1] == host or origin in ALLOWED_ORIGINS
+    return origin.split("://", 1)[-1] == host or bool(ORIGIN_RE and ORIGIN_RE.match(origin))
 
 
 @app.get("/health")
