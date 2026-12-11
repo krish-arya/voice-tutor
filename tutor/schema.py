@@ -65,7 +65,8 @@ class TutorTurn:
     def parse_correction(c) -> Correction | None:
         if not isinstance(c, dict):
             return None
-        orig, fixed = _s(c.get("original")), _s(c.get("corrected"))
+        # "(?)" marks words STT was unsure of (see pronunciation.mark_uncertain); it is never shown
+        orig, fixed = _unmark(_s(c.get("original"))), _unmark(_s(c.get("corrected")))
         if not (orig and fixed) or _norm(orig) == _norm(fixed):
             return None
         return Correction(
@@ -124,6 +125,10 @@ def _s(v) -> str:
     if v is None or isinstance(v, (dict, list)):
         return ""
     return str(v).strip()
+
+
+def _unmark(t: str) -> str:
+    return t.replace("(?)", "")
 
 
 def _norm(t: str) -> str:

@@ -93,6 +93,30 @@ def flag_words(words: list[Word], threshold: float = FLAG_BELOW, limit: int = MA
     return sorted(out[:limit], key=lambda f: f["index"])
 
 
+def _flat(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s']", " ", text.lower()).split())
+
+
+def mark_uncertain(text: str, words: list[Word], threshold: float = FLAG_BELOW) -> tuple[str, set[str]]:
+    """The transcript as the LLM should see it: English words STT was unsure of get "(?)", e.g.
+    "I want to work as a baiter(?)." (a Hindi speaker's w/v heard as b). The LLM is told to read
+    those from context and never correct them. Also returns the uncertain words' keys.
+    Same rule as the pronunciation underline, so what the learner sees and what the LLM sees agree."""
+    if not words:
+        return text, set()
+    idx = {f["index"] for f in flag_words(words, threshold, limit=len(words))}
+    if not idx or _flat(" ".join(w.word for w in words)) != _flat(text):
+        return text, set()   # no doubts, or the words don't belong to this text: leave it as it is
+    out = []
+    for i, w in enumerate(words):
+        if i in idx:
+            m = re.match(r"^(.*?)([.,!?;:\"')]*)$", w.word)
+            out.append(f"{m.group(1)}(?){m.group(2)}")
+        else:
+            out.append(w.word)
+    return " ".join(out), {words[i].key for i in idx}
+
+
 def check_attempt(target: str, heard_text: str, heard_words: list[Word], pass_at: float = PASS_AT) -> dict:
     """Did the learner's retry come back as the target word, clearly?"""
     key = _norm(target)

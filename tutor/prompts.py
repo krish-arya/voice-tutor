@@ -62,6 +62,42 @@ TOPICS: dict[str, dict[str, str]] = {
     },
 }
 
+# Words the learner is likely to say in each scenario, given to Deepgram as keyterms (Nova-3 keyterm
+# prompting, works with language=multi) so it picks them over sound-alikes: an Indian "waiter", with
+# Hindi व between w and v, was heard as "baiter". Mostly words that get misheard: w/v words, Indian
+# food and places, job and money terms. Kept short: Deepgram allows ~500 tokens and fewer, sharper
+# terms work better than a long list.
+TOPIC_KEYTERMS: dict[str, list[str]] = {
+    "job_interview": ["interview", "resume", "fresher", "salary", "experience", "graduation", "B.Com", "B.Tech",
+                      "engineering", "customer support", "waiter", "notice period", "internship", "manager",
+                      "Bengaluru", "work from home"],
+    # whole dish names: "paneer" alone turned "Paneer Tikka" into "paneer tica" in testing
+    "restaurant": ["waiter", "menu", "vegetarian", "non-veg", "paneer tikka", "paneer", "biryani", "sweet lassi",
+                   "lassi", "roti", "butter naan", "dal makhani", "masala dosa", "kulfi", "gulab jamun", "spicy",
+                   "water", "bill"],
+    "introduction": ["myself", "hometown", "village", "native place", "graduation", "engineering", "college",
+                     "family", "hobbies", "Bengaluru", "Hyderabad", "Pune"],
+    "everyday": ["weekend", "evening", "village", "vegetables", "weather", "WhatsApp", "cricket", "movie",
+                 "festival", "Diwali", "traffic", "auto"],
+    "doctor": ["fever", "headache", "cough", "cold", "vomiting", "stomach ache", "medicine", "tablet",
+               "prescription", "allergy", "blood pressure", "sugar", "weakness"],
+    "shopping": ["rupees", "discount", "price", "size", "exchange", "return", "warranty", "receipt", "UPI",
+                 "kurta", "jeans", "charger", "earphones", "cash"],
+    "travel": ["ticket", "platform", "train", "railway station", "airport", "boarding pass", "luggage",
+               "reservation", "waiting list", "Tatkal", "auto", "metro", "directions"],
+    "customer_care": ["complaint", "refund", "order", "delivery", "warranty", "replacement", "recharge",
+                      "network", "broadband", "OTP", "account", "invoice"],
+    "office": ["deadline", "meeting", "project", "client", "leave", "work from home", "appraisal", "salary",
+               "team lead", "manager", "report", "presentation"],
+    "bank": ["account", "savings account", "debit card", "ATM", "UPI", "KYC", "Aadhaar", "PAN card", "passbook",
+             "cheque", "loan", "interest", "rupees", "withdraw", "deposit"],
+}
+
+
+def topic_keyterms(topic: str) -> list[str]:
+    return TOPIC_KEYTERMS.get(topic, [])
+
+
 LEVEL_NAMES = {1: "A1 Beginner", 2: "A2 Elementary", 3: "B1 Intermediate", 4: "B2 Upper-intermediate", 5: "C1 Advanced"}
 
 LEVEL_STYLE = {
@@ -137,6 +173,9 @@ are given in a system message right before your answer. Follow it.
      "paneer"/"panir", names, places. Only correct what they actually said wrong.
    - severity "major": the mistake changes the meaning, sounds clearly wrong, or is a basic pattern
      the learner should fix now. "minor": small slip, meaning is clear.
+   - A word followed by "(?)" is one speech recognition was unsure of: it may be misheard, often an
+     Indian accent ("baiter(?)" for "waiter", since Hindi व sits between w and v). Work out the word
+     they meant from context and NEVER correct it or build a correction around it. Never write "(?)".
    - Numbers, prices and percentages come through speech recognition as words or symbols ("two ninety
      nine", "$2.99", "90%"); Indians say "two ninety nine" for Rs 299. Read them in context. Symbols and
      digits are how the transcript is WRITTEN, not what was said: never correct "%" to "percent", digits

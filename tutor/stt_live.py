@@ -144,6 +144,10 @@ class LiveSTT:
         self._utts: list[Utterance] = []
         self._next_id = 0
         self._closed = False
+        self.keyterms: list[str] = []        # the scenario's words (prompts.TOPIC_KEYTERMS)
+        self._ws_terms: list[str] = []       # keyterms the open socket was opened with
+        self._swap_task: asyncio.Task | None = None
+        self._last_audio = 0.0               # monotonic time learner audio was last sent
 
     @property
     def url(self) -> str:
@@ -152,7 +156,7 @@ class LiveSTT:
             "encoding": "linear16", "sample_rate": RATE, "channels": 1,
             "interim_results": "true", "punctuate": "true", "endpointing": 300,
         }  # no smart_format: it turns spoken prices into "$2.99" (see stt.py)
-        return f"{DG_LIVE_URL}?{urlencode(q)}"
+        return f"{DG_LIVE_URL}?{urlencode({**q, 'keyterm': self.keyterms}, doseq=True)}"
 
     # ------------------------------------------------------------ connection
     def connect(self) -> None:
@@ -165,24 +169,81 @@ class LiveSTT:
             if self._closed:
                 return
             t = time.perf_counter()
+            terms = list(self.keyterms)
             try:
-                ws = await websockets.connect(self.url, additional_headers={"Authorization": f"Token {self.s.deepgram_api_key}"},
-                                              open_timeout=10, ping_interval=None, max_size=2**22)
+                ws = await self._open()
             except Exception as e:
                 log.warning("deepgram live connect failed (attempt %d): %r", attempt + 1, e)
                 await asyncio.sleep(0.5 * (attempt + 1))
                 continue
-            self._conn_id += 1
-            self._ws, self._audio_s, self._last_send = ws, 0.0, time.monotonic()
-            cid = self._conn_id
-            self._tasks = [asyncio.create_task(self._reader(ws, cid)), asyncio.create_task(self._keepalive(ws, cid))]
+            self._adopt(ws, terms)
             log.info("deepgram live connected in %d ms", (time.perf_counter() - t) * 1000)
-            await self._prime(ws)
-            cur = self._utts[-1] if self._utts else None
-            if cur and cur.backlog and not cur.broken:
-                await self._send_audio(cur, b"")
+            await self._after_adopt(ws)
+            self._maybe_swap()  # the topic changed while we were connecting
             return
         log.error("deepgram live unavailable; utterances will use the REST fallback")
+
+    async def _open(self):
+        return await websockets.connect(self.url, additional_headers={"Authorization": f"Token {self.s.deepgram_api_key}"},
+                                        open_timeout=10, ping_interval=None, max_size=2**22)
+
+    def _adopt(self, ws, terms: list[str]) -> None:
+        """Make `ws` the socket new audio goes to. No awaits: it happens all at once."""
+        self._conn_id += 1
+        self._ws, self._audio_s, self._last_send = ws, 0.0, time.monotonic()
+        self._ws_terms = terms
+        cid = self._conn_id
+        self._tasks = [asyncio.create_task(self._reader(ws, cid)), asyncio.create_task(self._keepalive(ws, cid))]
+
+    async def _after_adopt(self, ws) -> None:
+        await self._prime(ws)
+        cur = self._utts[-1] if self._utts else None
+        if cur and cur.backlog and not cur.broken:
+            await self._send_audio(cur, b"")
+
+    # ------------------------------------------------------------ topic words
+    def set_keyterms(self, terms: list[str]) -> None:
+        """New scenario words. Keyterms are fixed per Deepgram socket, so an open socket is swapped for
+        a new one: the new one opens in the background and takes over at a quiet moment (no utterance
+        in flight, normally while Riya speaks), so no learner audio is ever cut off."""
+        self.keyterms = list(terms)
+        self._maybe_swap()
+
+    def _maybe_swap(self) -> None:
+        if (self._ws is not None and self._ws_terms != self.keyterms and not self._closed
+                and (self._swap_task is None or self._swap_task.done())):
+            self._swap_task = asyncio.create_task(self._swap())
+
+    def _busy(self) -> bool:
+        """An utterance is still using the current socket (audio flowing, or a Finalize unanswered)."""
+        u = self._utts[-1] if self._utts else None
+        return bool(u and u.conn == self._conn_id and not u.broken
+                    and (time.monotonic() - self._last_audio < 1.5 or not u.settled))
+
+    async def _swap(self) -> None:
+        while self._ws is not None and self._ws_terms != self.keyterms and not self._closed:
+            terms = list(self.keyterms)
+            try:
+                ws = await self._open()
+            except Exception as e:
+                log.warning("deepgram keyterm swap: connect failed, keeping the old socket: %r", e)
+                return
+            deadline = time.monotonic() + 30
+            while self._busy() and time.monotonic() < deadline and not self._closed:
+                await asyncio.sleep(0.2)
+            if self._busy() or self._closed or self._ws is None:
+                with contextlib.suppress(Exception):
+                    await ws.close()
+                return   # never found a quiet moment; the next reconnect picks the new words up
+            old_ws, old_tasks = self._ws, self._tasks
+            self._adopt(ws, terms)   # old reader's _lost() is now a no-op: its cid is stale
+            for t in old_tasks:
+                t.cancel()
+            log.info("deepgram live: new topic words (%d keyterms)", len(terms))
+            await self._after_adopt(ws)
+            with contextlib.suppress(Exception):
+                await old_ws.send(json.dumps({"type": "CloseStream"}))
+                await old_ws.close()
 
     async def _prime(self, ws) -> None:
         """The first Finalize on a fresh stream is slow (measured ~1.0-1.2 s vs ~0.35 s after), so spend
@@ -206,7 +267,7 @@ class LiveSTT:
 
     async def close(self) -> None:
         self._closed = True
-        for t in [*self._tasks, self._connecting]:
+        for t in [*self._tasks, self._connecting, self._swap_task]:
             if t:
                 t.cancel()
         if self._ws is not None:
@@ -305,7 +366,7 @@ class LiveSTT:
             return
         self._audio_s += len(data) / BYTES_PER_S
         utt.end_s = self._audio_s
-        self._last_send = time.monotonic()
+        self._last_send = self._last_audio = time.monotonic()
 
     async def flush(self, utt: Utterance) -> bool:
         """Ask Deepgram to finalise everything heard so far (non-blocking). False if nothing to flush."""
@@ -351,7 +412,8 @@ class LiveSTT:
                     return utt.rest_text
                 return Transcript(text=utt.text, language=utt.language, provider="deepgram-live", words=utt.words)
         log.info("utterance %d -> REST STT fallback (%d ms of audio)", utt.id, utt.duration_ms)
-        return await self.rest.transcribe(wav_bytes(bytes(utt.pcm), RATE), "audio/wav", utt.duration_ms)
+        return await self.rest.transcribe(wav_bytes(bytes(utt.pcm), RATE), "audio/wav", utt.duration_ms,
+                                            keyterms=self.keyterms)
 
     async def repair(self, utt: Utterance) -> str:
         """The live transcript lost its last word(s): get them back. Returns the best text. Shared by
@@ -387,7 +449,8 @@ class LiveSTT:
         # 2) whole utterance over REST
         n = len(utt.pcm)
         try:
-            tr = await self.rest.transcribe(wav_bytes(bytes(utt.pcm), RATE), "audio/wav", utt.duration_ms)
+            tr = await self.rest.transcribe(wav_bytes(bytes(utt.pcm), RATE), "audio/wav", utt.duration_ms,
+                                            keyterms=self.keyterms)
         except Exception as e:
             log.warning("tail repair over REST failed (%r); keeping the live words", e)
             return

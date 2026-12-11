@@ -72,7 +72,9 @@ class SpeechToText:
     def available(self) -> bool:
         return bool(self.s.deepgram_api_key or self._groq)
 
-    async def transcribe(self, audio: bytes, mime: str | None = None, duration_ms: int | None = None) -> Transcript:
+    async def transcribe(self, audio: bytes, mime: str | None = None, duration_ms: int | None = None,
+                         keyterms: list[str] | None = None) -> Transcript:
+        """keyterms: words likely in this scenario (prompts.TOPIC_KEYTERMS), so they win over sound-alikes."""
         if not audio or len(audio) < MIN_AUDIO_BYTES or (duration_ms is not None and duration_ms < MIN_DURATION_MS):
             raise NoSpeechError("recording too short")
 
@@ -87,7 +89,7 @@ class SpeechToText:
         errors = []
         for name, fn in providers:
             try:
-                t = await asyncio.wait_for(fn(audio, _clean_mime(mime)), timeout=self.s.stt_timeout)
+                t = await asyncio.wait_for(fn(audio, _clean_mime(mime), keyterms or []), timeout=self.s.stt_timeout)
             except (asyncio.CancelledError, NoSpeechError):
                 raise
             except Exception as e:  # network, 5xx, timeout, bad json -> try next provider
@@ -99,7 +101,7 @@ class SpeechToText:
             return t
         raise STTError("speech-to-text failed (" + ", ".join(errors) + ")")
 
-    async def _deepgram(self, audio: bytes, mime: str) -> Transcript:
+    async def _deepgram(self, audio: bytes, mime: str, keyterms: list[str]) -> Transcript:
         # no smart_format: it writes spoken prices as US dollars ("two ninety nine" -> "$2.99" when the
         # learner meant Rs 299), which then gets "corrected". Numbers stay as words; the LLM reads them fine.
         params = {
@@ -107,6 +109,8 @@ class SpeechToText:
             "language": self.s.deepgram_stt_language,
             "punctuate": "true",
         }
+        if keyterms:
+            params["keyterm"] = keyterms  # sent as repeated ?keyterm=...
         r = await self._http.post(
             DEEPGRAM_URL,
             params=params,
@@ -125,13 +129,13 @@ class SpeechToText:
         return Transcript(text=(alt.get("transcript") or "").strip(), language=language, provider="deepgram",
                           words=[w for w in words if w.word])
 
-    async def _whisper(self, audio: bytes, mime: str) -> Transcript:
+    async def _whisper(self, audio: bytes, mime: str, keyterms: list[str]) -> Transcript:
         ext = mime.split("/")[-1] or "webm"
         resp = await self._groq.audio.transcriptions.create(
             file=(f"speech.{ext}", audio, mime),
             model=self.s.whisper_model,
             response_format="verbose_json",
-            prompt=WHISPER_PROMPT,
+            prompt=WHISPER_PROMPT + (f" Words that may come up: {', '.join(keyterms)}." if keyterms else ""),
             temperature=0,
         )
         return Transcript(text=(resp.text or "").strip(), language=getattr(resp, "language", None), provider="whisper")

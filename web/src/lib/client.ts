@@ -343,7 +343,8 @@ class TutorClient {
         this.upsertTutor(m.turn_id!, { reply: m.reply, hindiHelp: m.hindi_help, sayInEnglish: m.say_it_in_english, hint: m.hint ?? null, complete: true });
         if (m.correction) {
           this.showCorrection(m.turn_id!, m.correction);
-          bank.addMistake(m.correction, ui().session.topic);
+          // not when it touches a word speech recognition was unsure of: may be a mishearing, not a mistake
+          if (m.correction.bankable !== false) bank.addMistake(m.correction, ui().session.topic);
           setUI((s) => ({ session: { ...s.session, fixes: s.session.fixes + 1 } }));
         }
         if (m.say_it_in_english) setUI((s) => ({ session: { ...s.session, hindi: s.session.hindi + 1 } }));

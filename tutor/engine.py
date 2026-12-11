@@ -34,9 +34,10 @@ from .corrections import CorrectionDecision, SegmentPlanner, should_speak
 from .jsonstream import FieldStream
 from .llm import LLMClient, LLMError, parse_json_loose
 from .proficiency import ProficiencyTracker
-from .pronunciation import PronJudge, check_attempt, combine, flag_words, standard_ipa
+from .pronunciation import PronJudge, check_attempt, combine, flag_words, mark_uncertain, standard_ipa
 from .prompts import (LEVEL_NAMES, LEVEL_STYLE, OPENING_DIRECTIVE, OPENING_DIRECTIVE_BEGINNER, SYSTEM_PROMPT, TOPICS,
-                      context_message, topic_change_directive, topic_label, warmup_opening_directive, warmup_section)
+                      context_message, topic_change_directive, topic_keyterms, topic_label, warmup_opening_directive,
+                      warmup_section)
 from .schema import Correction, TutorTurn, _norm, _s
 from .session import HindiUse, MistakeRecord, ReviewItem, SessionState
 from .speaker import Speaker
@@ -189,6 +190,7 @@ class TutorEngine:
         self.turns.cancel()
         self.state = SessionState(topic=topic, proficiency=ProficiencyTracker.starting_at(level),
                                   review_queue=parse_review(review))
+        self.live.set_keyterms(topic_keyterms(topic))   # before connecting, so the first socket has them
         self.live.connect()  # ~2 s to open from here: do it now, not when the learner first speaks
         if self._warm_task is None:
             self._warm_task = asyncio.create_task(self._keep_warm())
@@ -250,6 +252,7 @@ class TutorEngine:
         self._abandon_listen()
         self.turns.cancel()
         st.set_topic(topic)
+        self.live.set_keyterms(topic_keyterms(st.topic))
         st.add_note(f"[Topic changed by learner to: {topic_label(topic)}]", self.turns.current)
         self._side_task(self._send({"type": "topic_changed", "topic": st.topic, "label": topic_label(st.topic),
                                     "by": "menu", "client_seq": client_seq}))
@@ -392,7 +395,7 @@ class TutorEngine:
         else:
             if L.spec:
                 log.info("speculation missed: %r -> %r", L.spec_text, tr.text)
-            ctx = self._begin_speech_turn(L, tr.text, live=False)
+            ctx = self._begin_speech_turn(L, tr.text, live=False, words=tr.words)
             ctx.mark("stt_final", stt_at)
             await self._release(ctx, words=tr.words)
 
@@ -411,11 +414,34 @@ class TutorEngine:
         L.spec = self._begin_speech_turn(L, text, live=False)
         L.spec.marks["speculative"] = 1
 
-    def _begin_speech_turn(self, L: Listen, text: str, live: bool) -> TurnCtx:
+    def _begin_speech_turn(self, L: Listen, text: str, live: bool, words: list | None = None) -> TurnCtx:
         ctx = self.turns.begin(lambda c: self._turn(c), client_seq=L.seq, live=live, t_end=L.t_end,
                                user_text=text, on_release=self._commit_user)
+        # the LLM starts right away (speculation), so it needs the word confidences now, not at release.
+        # Set before the turn task first runs; mark_uncertain ignores words that don't match the text.
+        if words is None:
+            words = L.utt.rest_text.words if L.utt.rest_text else L.utt.words
+        ctx.words = list(words)
         ctx.mark("turn_start")
         return ctx
+
+    def _for_llm(self, ctx: TurnCtx) -> tuple[str, set[str]]:
+        """The learner's words as the LLM sees them: unsure words marked "(?)"; plus those words."""
+        return mark_uncertain(ctx.user_text or "", ctx.words, self.s.pron_flag_below)
+
+    def _misheard_only(self, ctx: TurnCtx, corr: Correction) -> bool:
+        """The correction only replaces words STT was unsure of ("harian wee heater" -> "waiter"):
+        it is fixing the speech recognition, not the learner. The prompt forbids this, but the model
+        still does it sometimes, so it is enforced here. A real fix elsewhere in the sentence
+        ("I go" -> "I went") keeps the correction."""
+        unsure = self._for_llm(ctx)[1]
+        orig = {_norm(w) for w in corr.original.split()}
+        hit = unsure & orig
+        if not hit:
+            return False
+        fixed = {_norm(w) for w in corr.corrected.split()}
+        changed_unsure = any(u not in fixed for u in hit)
+        return changed_unsure and (orig - unsure) <= fixed
 
     def _drop_listen_tasks(self, L: Listen) -> None:
         for t in (L.pause_task, L.confirm_task):
@@ -495,7 +521,7 @@ class TutorEngine:
         st = self._require_session()
         if ctx.user_committed or not ctx.user_text:
             return
-        st.add_user(ctx.user_text, ctx.tid)
+        st.add_user(self._for_llm(ctx)[0], ctx.tid)   # history keeps the "(?)" marks for later turns
         ctx.user_committed = True
         ev = {"type": "transcript", "text": ctx.user_text, "turn_id": ctx.tid, "client_seq": ctx.client_seq}
         if ctx.words:
@@ -511,7 +537,7 @@ class TutorEngine:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]   # static: prompt-cache hit
         messages += st.llm_messages(self.s.history_messages)
         if ctx.user_text and not ctx.user_committed:
-            messages.append({"role": "user", "content": ctx.user_text})  # speculative: not in history yet
+            messages.append({"role": "user", "content": self._for_llm(ctx)[0]})  # speculative: not in history yet
         extra = context_message(st.topic, st.level, st.facts)
         if warmup:
             nxt = st.review_queue[1].said if len(st.review_queue) > 1 else None
@@ -525,6 +551,8 @@ class TutorEngine:
         st = self._require_session()
         if corr is None:
             return CorrectionDecision(None, False, "")
+        if self._misheard_only(ctx, corr):
+            return CorrectionDecision(None, False, "only a misheard word - not the learner's mistake")
         if warmup:
             return CorrectionDecision(corr, False, "warm-up turn - Riya already gave feedback")
         intent = _s(f.get("intent")).lower() or "answer"
@@ -659,6 +687,7 @@ class TutorEngine:
                 new = match_topic(r.new_topic)
                 if new != st.topic:
                     st.set_topic(new)
+                    self.live.set_keyterms(topic_keyterms(new))
                     extra.append({"type": "topic_changed", "topic": new, "label": topic_label(new), "by": "voice"})
 
             if r.say_it_in_english and r.learner_language != "english":
@@ -669,12 +698,18 @@ class TutorEngine:
                 corr, speak, why = d.correction, d.spoken, d.reason
             else:
                 corr = r.correction if r.learner_language == "english" or not r.say_it_in_english else None
+                if corr and self._misheard_only(ctx, corr):
+                    corr = None
                 speak, why = False, "noted - arrived after the reply had started"
             if corr:
                 st.mistakes.append(MistakeRecord(ctx.tid, user_text, corr, speak))
                 if speak:
                     st.last_spoken_correction_turn = st.learner_turns
-                tutor_ev["correction"] = {**corr.to_dict(), "spoken": speak, "policy": why, "said": user_text}
+                # a correction that touches a word STT was unsure of may be fixing a mishearing, not the
+                # learner: show it, but keep it out of the mistake bank so it never comes back as a warm-up
+                bankable = not (self._for_llm(ctx)[1] & {_norm(w) for w in corr.original.split()})
+                tutor_ev["correction"] = {**corr.to_dict(), "spoken": speak, "policy": why, "said": user_text,
+                                          "bankable": bankable}
 
             added = st.merge_facts(r.facts)
             if added:
