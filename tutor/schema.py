@@ -31,6 +31,16 @@ class Correction:
 
 
 @dataclass
+class AnswerHint:
+    """On-screen help for answering Riya's question: what she asked, in Hindi, and how to begin."""
+    meaning_hi: str
+    starter: str
+
+    def to_dict(self) -> dict:
+        return {"meaning_hi": self.meaning_hi, "starter": self.starter}
+
+
+@dataclass
 class TutorTurn:
     reply: str
     intent: str = "answer"
@@ -42,6 +52,14 @@ class TutorTurn:
     facts: dict[str, str] = field(default_factory=dict)
     level_estimate: float | None = None
     review_result: str | None = None  # warm-up turns only: "fixed" | "not_yet"
+    hint: AnswerHint | None = None
+
+    @staticmethod
+    def parse_hint(h) -> AnswerHint | None:
+        if not isinstance(h, dict):
+            return None
+        meaning, starter = _s(h.get("meaning_hi"))[:200], _s(h.get("starter"))[:120]
+        return AnswerHint(meaning, starter) if (meaning or starter) else None
 
     @staticmethod
     def parse_correction(c) -> Correction | None:
@@ -98,6 +116,7 @@ class TutorTurn:
             facts=facts,
             level_estimate=lvl,
             review_result=review,
+            hint=cls.parse_hint(d.get("answer_hint")),
         )
 
 

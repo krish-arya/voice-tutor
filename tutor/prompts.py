@@ -87,6 +87,11 @@ RESPONSE_SCHEMA = {
     "say_it_in_english": "if the learner used Hindi/Hinglish: the natural English version of what they said, else ''",
     "correction": "null, or {severity: minor|major, kind: grammar|vocabulary, original, corrected, explanation_hi}  (keys in this order)",
     "reply": "what you say next, in English, as spoken words",
+    # shown on screen, not spoken: after "reply" so it never delays the first audio
+    "answer_hint": "help for answering the question your reply ends with: {meaning_hi: what you are asking, in simple "
+    "Hindi (Devanagari, one short sentence, English words allowed), starter: the first few English words of a possible "
+    "answer ending in '...', e.g. 'I am applying for the role of ...'}. Never the full answer. null if the reply asks "
+    "nothing or asks them to retry a sentence",
     "review_result": "warm-up turns only: fixed | not_yet, else null",
     "learner_facts": "object of NEW personal facts learned from this message, e.g. {\"name\": \"Priya\", \"wants_job_as\": \"data analyst\"}, or {}",
     "level_estimate": "number 1-5: English level shown by the learner's latest message only",

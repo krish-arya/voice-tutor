@@ -58,6 +58,12 @@ export interface SpokenSegment {
   state: SegmentState;
 }
 
+/** On-screen help for answering Riya's question (not spoken). */
+export interface AnswerHint {
+  meaning_hi: string;
+  starter: string;
+}
+
 export type Item =
   | { kind: "learner"; id: string; turnId?: number; text: string; words?: string[]; flags?: PronFlag[]; live?: boolean }
   | {
@@ -68,6 +74,7 @@ export type Item =
       reply?: string;
       hindiHelp?: string;
       sayInEnglish?: string;
+      hint?: AnswerHint | null;
       interrupted?: boolean;
       complete?: boolean;
     }

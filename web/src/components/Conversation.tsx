@@ -1,11 +1,13 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useUI } from "../store";
 import { client } from "../lib/client";
-import type { Item } from "../lib/types";
+import type { AnswerHint, Item } from "../lib/types";
 
 export default function Conversation() {
   const items = useUI((s) => s.items);
   const phase = useUI((s) => s.phase);
+  // the answer hint belongs to the question still waiting for an answer: Riya's latest message only
+  const lastTutor = items.findLast((i) => i.kind === "tutor")?.id;
   const end = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
@@ -26,7 +28,7 @@ export default function Conversation() {
           </div>
         )}
         {items.map((it) => (
-          <Row key={it.id} it={it} />
+          <Row key={it.id} it={it} latest={it.id === lastTutor} />
         ))}
         {phase === "thinking" && !items.some((i) => i.kind === "learner" && i.live) && <Typing />}
         <div ref={end} className="convo-end" />
@@ -35,12 +37,12 @@ export default function Conversation() {
   );
 }
 
-const Row = memo(function Row({ it }: { it: Item }) {
+const Row = memo(function Row({ it, latest }: { it: Item; latest: boolean }) {
   switch (it.kind) {
     case "learner":
       return <Learner it={it} />;
     case "tutor":
-      return <TutorBubble it={it} />;
+      return <TutorBubble it={it} latest={latest} />;
     case "correction":
       return <CorrectionCard it={it} />;
     case "review":
@@ -112,7 +114,7 @@ function Learner({ it }: { it: Extract<Item, { kind: "learner" }> }) {
 
 const isCorrection = (role: string) => role === "correction" || role === "correction_why";
 
-function TutorBubble({ it }: { it: Extract<Item, { kind: "tutor" }> }) {
+function TutorBubble({ it, latest }: { it: Extract<Item, { kind: "tutor" }>; latest: boolean }) {
   // the spoken correction lives in its own card (which lights up while it plays), not in the bubble too
   const segs = it.segments.filter((g) => !isCorrection(g.role));
   if (!segs.length && !it.reply) return null;
@@ -141,7 +143,37 @@ function TutorBubble({ it }: { it: Extract<Item, { kind: "tutor" }> }) {
           </div>
         )}
         {it.interrupted && <span className="cut">you interrupted</span>}
+        {latest && it.hint && !it.interrupted && <Hint hint={it.hint} />}
       </div>
+    </div>
+  );
+}
+
+/** How to answer Riya's question: what she asked (Hindi) and how to begin (English).
+ *  Open by default for beginners; one tap away for everyone else, so it helps without doing the work for them. */
+function Hint({ hint }: { hint: AnswerHint }) {
+  const level = useUI((s) => s.session.level);
+  const [open, setOpen] = useState(level <= 2);
+  if (!open) {
+    return (
+      <button type="button" className="hint-toggle" onClick={() => setOpen(true)} lang="hi">
+        💡 संकेत चाहिए?
+      </button>
+    );
+  }
+  return (
+    <div className="hint">
+      <span className="say-en-tag">💡 Hint</span>
+      {hint.meaning_hi && (
+        <p className="hint-hi" lang="hi">
+          {hint.meaning_hi}
+        </p>
+      )}
+      {hint.starter && (
+        <p className="hint-starter">
+          <span className="hint-label">You can start:</span> <i>{hint.starter}</i>
+        </p>
+      )}
     </div>
   );
 }

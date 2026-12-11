@@ -340,7 +340,7 @@ class TutorClient {
         this.player?.speakFallback(m.seq, m.text, m.lang);
         break;
       case "tutor":
-        this.upsertTutor(m.turn_id!, { reply: m.reply, hindiHelp: m.hindi_help, sayInEnglish: m.say_it_in_english, complete: true });
+        this.upsertTutor(m.turn_id!, { reply: m.reply, hindiHelp: m.hindi_help, sayInEnglish: m.say_it_in_english, hint: m.hint ?? null, complete: true });
         if (m.correction) {
           this.showCorrection(m.turn_id!, m.correction);
           bank.addMistake(m.correction, ui().session.topic);

@@ -106,7 +106,7 @@ class SegmentPlanner:
     def _resolved(self, key: str) -> bool:
         if key in self.fields:
             return True
-        later = _STAGES[_STAGES.index(key) + 1 :] + ["review_result", "learner_facts", "level_estimate"]
+        later = _STAGES[_STAGES.index(key) + 1 :] + ["answer_hint", "review_result", "learner_facts", "level_estimate"]
         return any(k in self.started for k in later)
 
     def _advance(self, final: bool = False) -> list[Segment]:

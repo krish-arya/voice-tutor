@@ -644,6 +644,7 @@ class TutorEngine:
             "intent": r.intent,
             "learner_language": r.learner_language,
             "correction": None,
+            "hint": r.hint.to_dict() if r.hint else None,
         }
         extra: list[dict] = []
         warmup = st.review_queue[0] if (user_text and st.review_queue) else None

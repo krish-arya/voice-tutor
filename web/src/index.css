@@ -802,6 +802,35 @@ s {
   margin-right: 6px;
   color: var(--accent);
 }
+.hint {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-2);
+  font-size: 15px;
+}
+.hint p {
+  margin: 6px 0 0;
+}
+.hint-label {
+  color: var(--muted);
+  font-size: 13px;
+}
+.hint-toggle {
+  display: block;
+  margin-top: 10px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.hint-toggle:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .cut {
   display: inline-block;
   margin-left: 6px;
