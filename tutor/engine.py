@@ -44,7 +44,7 @@ from .speaker import Speaker
 from .stt import NoSpeechError, SpeechToText, STTError
 from .stt_live import RATE, LiveSTT, Utterance
 from .summary import build_summary
-from .tts import Segment, TextToSpeech, speed_for_level, wav_bytes
+from .tts import Segment, TextToSpeech, speed_for_level, trim_silence, wav_bytes
 from .turns import TurnCtx, TurnManager
 
 log = logging.getLogger(__name__)
@@ -71,6 +71,10 @@ JSON_REMINDER = "Answer with the single JSON object described in the first syste
 MAX_REVIEW = 2
 WORD_SPEED = 0.7       # "say it slowly" for the pronunciation spotlight
 WARM_EVERY_S = 25      # keep provider connections hot while a session is open
+# Said by the browser when Riya's real reply is slow to start, so the learner hears she's listening. Neutral on
+# purpose: "Right." sounds like agreeing with a sentence that is about to be corrected; "Hmm." is too short in Aura.
+FILLERS = ("Okay.", "Mm-hmm.", "I see.", "Got it.")
+FILLER_DELAY_S = 4     # made after the opening greeting, so they don't compete with it for TTS
 
 
 def match_topic(free_text: str) -> str:
@@ -134,6 +138,7 @@ class TutorEngine:
         self.dropped_events = 0  # stale events suppressed (reported in eval)
         self._side: set[asyncio.Task] = set()  # pronunciation, captions, warm-up: never cancel turns
         self._warm_task: asyncio.Task | None = None
+        self._fillers: dict[float, list[dict]] = {}   # voice speed -> filler clips already made
 
     # ------------------------------------------------------------------ output gate
     async def emit(self, ctx: TurnCtx | None, payload: dict) -> bool:
@@ -205,11 +210,38 @@ class TutorEngine:
             "warmup": len(self.state.review_queue),
             "streaming_stt": self.live.enabled,
         })
+        if self.s.fillers:
+            self._side_task(self._send_fillers(speed_for_level(self.state.level)))
         if self.state.review_queue:
             directive = warmup_opening_directive(self.state.review_queue[0].said)
         else:
             directive = OPENING_DIRECTIVE_BEGINNER if self.state.level <= 2 else OPENING_DIRECTIVE
         return self.turns.begin(lambda ctx: self._turn(ctx, directive=directive), client_seq=client_seq)
+
+    async def _send_fillers(self, speed: float) -> None:
+        """Short "Okay." clips in Riya's voice, for the browser to play while a reply is on its way.
+        Only the browser plays them, so they never enter the history and the latency numbers still measure
+        the real reply. Clips from a fallback voice (mp3) are skipped: a filler in a different voice is worse
+        than none."""
+        try:
+            items = self._fillers.get(speed)
+            if items is None:
+                await asyncio.sleep(FILLER_DELAY_S)
+                items = []
+                for text in FILLERS:
+                    with contextlib.suppress(Exception):
+                        mime, audio = await self.tts.synthesize(Segment(text, "en", "filler"), speed)
+                        if mime == "audio/wav":
+                            clip = wav_bytes(trim_silence(audio[44:]))
+                            items.append({"text": text, "data": base64.b64encode(clip).decode()})
+                if not items:
+                    return
+                self._fillers[speed] = items
+            await self.emit(None, {"type": "fillers", "items": items})
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.info("fillers not sent: %r", e)
 
     async def _keep_warm(self) -> None:
         while True:

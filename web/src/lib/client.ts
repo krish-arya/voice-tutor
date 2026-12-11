@@ -21,6 +21,9 @@ const WS_URL = BACKEND
 
 const HINDI_HELP_TEXT = "Sorry, mujhe samajh nahi aaya. Please Hindi mein samjhao.";
 const WORD_MAX_MS = 3500;
+// No real audio this long after the learner's turn ended: Riya says "Okay." / "Mm-hmm." so the silence doesn't
+// feel dead. A speculated reply is usually already playing by then, so most quick turns get no filler.
+const FILLER_AFTER_MS = 350;
 
 class TutorClient {
   private ws: WebSocket | null = null;
@@ -40,6 +43,11 @@ class TutorClient {
   private wordPlayer = new Audio();
   private reconnectTimer = 0;
   private quietAck = false; // a menu action stopped Riya: no "you interrupted" note
+  private fillers: AudioBuffer[] = [];
+  private lastFiller = -1;
+  private fillerTimer = 0;
+  private fillerDue = -1; // seq of the turn whose filler wait has passed
+  private heardSeq = -1; // seq of the turn the server confirmed real words for (transcript)
 
   // ---------------------------------------------------------------- socket
   connect() {
@@ -161,6 +169,7 @@ class TutorClient {
   /** Barge-in: stop audio locally right away (no round trip), invalidate the old answer, and tell the
    *  server how much was actually heard so it can fix the conversation history. */
   interrupt(quiet = false) {
+    clearTimeout(this.fillerTimer);
     this.quietAck = quiet;
     const played = this.player?.playedCount() ?? 0;
     const tid = this.turnId;
@@ -261,9 +270,47 @@ class TutorClient {
     if (mode === "turn") {
       this.waiting = true;
       setUI({ phase: "thinking" });
+      this.armFiller();
     } else {
       setUI((s) => ({ pron: s.pron && { ...s.pron, status: "checking", message: "Checking…" } }));
     }
+  }
+
+  /** A filler for this turn, if its reply hasn't started soon. It also waits for the server to confirm real
+   *  words, so noise that ends in "I couldn't hear you" never gets an "Okay." first. */
+  private armFiller() {
+    clearTimeout(this.fillerTimer);
+    this.fillerDue = -1;
+    if (!this.fillers.length) return;
+    const seq = this.seq;
+    this.fillerTimer = window.setTimeout(() => {
+      this.fillerDue = seq;
+      this.tryFiller();
+    }, FILLER_AFTER_MS);
+  }
+
+  private tryFiller() {
+    const p = this.player;
+    if (this.fillerDue !== this.seq || this.heardSeq !== this.seq) return;
+    this.fillerDue = -1;
+    if (!this.waiting || this.capturing || !p || p.hasStarted || ui().pron) return;
+    let i = Math.floor(Math.random() * this.fillers.length);
+    if (i === this.lastFiller && this.fillers.length > 1) i = (i + 1) % this.fillers.length; // never twice in a row
+    if (p.playFiller(this.fillers[i])) this.lastFiller = i;
+  }
+
+  private async gotFillers(items: { data: string }[]) {
+    const ctx = this.ensureAudio();
+    const out: AudioBuffer[] = [];
+    for (const it of items) {
+      try {
+        const bytes = Uint8Array.from(atob(it.data), (c) => c.charCodeAt(0));
+        out.push(await ctx.decodeAudioData(bytes.buffer));
+      } catch {
+        /* skip a clip the browser can't decode */
+      }
+    }
+    this.fillers = out;
   }
 
   private cancelCapture() {
@@ -325,6 +372,9 @@ class TutorClient {
           return { items, session: { ...s.session, turns: s.session.turns + 1 } };
         });
         bank.flagWords(m.flags);
+        this.heardSeq = this.seq;
+        // a reply that was ready comes in the same burst as the transcript: give its audio a moment to land
+        window.setTimeout(() => this.tryFiller(), 80);
         break;
       case "correction":
         this.showCorrection(m.turn_id!, m.correction);
@@ -394,6 +444,9 @@ class TutorClient {
         break;
       case "word_audio":
         this.gotWordAudio(m);
+        break;
+      case "fillers":
+        void this.gotFillers(m.items || []);
         break;
       case "pron_result":
         if (m.heard) this.vad.learn();

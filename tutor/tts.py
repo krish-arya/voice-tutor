@@ -107,6 +107,19 @@ def wav_bytes(pcm: bytes, rate: int = PCM_RATE) -> bytes:
     return hdr + pcm
 
 
+def trim_silence(pcm: bytes, threshold: int = 600, pad_ms: int = 20, rate: int = PCM_RATE) -> bytes:
+    """Cut the quiet before and after a short clip (s16le mono). Aura puts up to ~250 ms of silence
+    in front of a one-word sentence, which would make a filler start late."""
+    n = len(pcm) // 2
+    samples = struct.unpack(f"<{n}h", pcm[: n * 2])
+    loud = [i for i, v in enumerate(samples) if abs(v) > threshold]
+    if not loud:
+        return pcm
+    pad = rate * pad_ms // 1000
+    start, end = max(0, loud[0] - pad), min(n, loud[-1] + pad)
+    return pcm[start * 2 : end * 2]
+
+
 class _DGSocket:
     def __init__(self, ws, speed: float):
         self.ws, self.speed, self.busy = ws, speed, False

@@ -77,6 +77,11 @@ flowchart LR
   together, which saves a round trip per turn.
 - **Speculation.** The answer starts at the first pause and is released at the end of the turn. So a patient 900 ms
   wait before deciding you've finished costs no time.
+- **Quick acknowledgements.** If Riya's reply hasn't started 350 ms after you finish, she says "Okay.",
+  "Mm-hmm.", "I see." or "Got it." in her own voice, never the same one twice in a row, and the reply follows
+  straight after. The clips are made once per session and played by the browser, so they never enter her
+  history, and the latency numbers still measure the real reply. When the answer was already prepared at your
+  pause, it plays first and no filler is needed.
 - **Old replies are never played.** This is handled in three places:
   - **Server:** every event and audio frame passes a gate that checks its turn id. Cancelling a turn also cancels its
     LLM and TTS calls.

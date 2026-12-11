@@ -67,6 +67,8 @@ class Settings:
     openai_tts_voice: str = field(default_factory=lambda: _env("OPENAI_TTS_VOICE", "coral"))
     tts_voice_en: str = field(default_factory=lambda: _env("TTS_VOICE_EN", "en-IN-NeerjaNeural"))   # edge fallback
     tts_voice_hi: str = field(default_factory=lambda: _env("TTS_VOICE_HI", "hi-IN-SwaraNeural"))    # edge fallback
+    # a short "Okay." / "Mm-hmm." the browser plays when the real reply is slow to start (0 = off)
+    fillers: bool = field(default_factory=lambda: _env("FILLERS", "1") != "0")
 
     # timeouts (seconds)
     stt_timeout: float = field(default_factory=lambda: _float("STT_TIMEOUT", 15))

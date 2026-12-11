@@ -9,6 +9,7 @@
 const PCM_RATE = 24000;
 const LEAD_S = 0.04; // jitter buffer before the first chunk
 const SEGMENT_GAP_S = 0.07; // a breath between sentences
+const FILLER_GAP_S = 0.12; // between "Okay." and the real reply
 
 interface Seg {
   seq: number;
@@ -41,6 +42,8 @@ export class Player {
   private gen = 0;
   private level = 0;
   private buf = new Float32Array(512);
+  private filler: AudioBufferSourceNode | null = null;
+  private fillerEnd = 0;
 
   constructor(private ctx: AudioContext, private ev: PlayerEvents = {}) {
     this.out = ctx.createGain();
@@ -49,9 +52,34 @@ export class Player {
     this.out.connect(this.analyser).connect(ctx.destination);
   }
 
-  /** New turn: drop anything queued from the previous one. */
+  /** New turn: drop anything queued from the previous one (a filler said for this turn keeps playing). */
   reset() {
-    this.stop();
+    this.stop(true);
+  }
+
+  /** Has any of the current turn's real audio been scheduled yet? */
+  get hasStarted(): boolean {
+    return this.started;
+  }
+
+  /** A short "Okay." while the reply is on its way. Only into silence; real audio queues behind it. */
+  playFiller(buf: AudioBuffer): boolean {
+    if (this.started || this.busy || this.sources.size) return false;
+    const at = this.ctx.currentTime + LEAD_S;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.out);
+    src.onended = () => {
+      this.sources.delete(src);
+      if (this.filler === src) this.filler = null;
+      this.checkIdle();
+    };
+    src.start(at);
+    this.sources.add(src);
+    this.filler = src;
+    this.fillerEnd = at + buf.duration;
+    this.nextTime = this.fillerEnd + FILLER_GAP_S;
+    return true;
   }
 
   addSegment(seq: number, text: string, lang: string) {
@@ -109,9 +137,11 @@ export class Player {
     return this.level;
   }
 
-  stop() {
+  stop(keepFiller = false) {
     this.gen++;
+    const keep = keepFiller && this.filler && this.fillerEnd > this.ctx.currentTime ? this.filler : null;
     for (const s of this.sources) {
+      if (s === keep) continue;
       try {
         s.onended = null;
         s.stop();
@@ -128,6 +158,11 @@ export class Player {
     this.nextTime = 0;
     this.busy = false;
     this.started = false;
+    this.filler = keep;
+    if (keep) {
+      this.sources.add(keep);
+      this.nextTime = this.fillerEnd + FILLER_GAP_S;
+    }
   }
 
   // ------------------------------------------------------------------ scheduling
