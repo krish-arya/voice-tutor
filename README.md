@@ -56,6 +56,19 @@ flowchart LR
 | Pronunciation check | **OpenAI `gpt-audio`** | Listens to a practised word and names the sound that was off. `gpt-audio-mini` couldn't tell right from wrong in testing. |
 | Fallbacks | Deepgram REST → Groq Whisper (STT); edge-tts → browser voice (TTS) | A provider failure costs one sentence, not the session. |
 
+## Beyond the brief
+
+- Hands-free talking, with an "only my voice" filter.
+- Pronunciation practice on the words speech recognition was unsure of.
+- A mistake bank in your browser: the next session opens with a warm-up on your old mistakes, and Riya judges
+  each one fixed or not yet.
+- Answer hints in Hindi.
+- Automatic level finding over your first 3 answers.
+- Guards against blaming you for speech-recognition errors.
+- A latency breakdown for each turn and a progress chart in the report.
+- Deployed online, with a backup for every service.
+- 10 evaluation cases spoken in a real voice instead of 5 scripted utterances.
+
 ## Key decisions
 
 - **FastAPI + React instead of Streamlit/Gradio.** Interruptions and latency need raw audio streaming both ways over one
@@ -76,6 +89,32 @@ flowchart LR
   - The LLM picks at most one mistake per message and rates it major or minor.
   - Only major mistakes are spoken, and never two turns in a row, or while you're confused or asking something.
   - The rest go on screen and into the summary.
+- **Speech-recognition errors are not counted as your mistakes.**
+  - Deepgram gets a list of words to expect for each topic, such as "waiter", which can be heard as "baiter"
+    because the Hindi व sits between w and v.
+  - Words Deepgram was unsure of (confidence under 0.70) reach the LLM marked `(?)`. It is told to work out the
+    meant word from context and never correct it.
+  - The model sometimes breaks that rule, so the code also drops any correction that only replaces unsure
+    words. A correction that differs from the original only in case or punctuation is dropped too.
+- **Interruptions.** All three cases in the brief are handled:
+  - **Talking over Riya:** her audio stops in the browser at once. The server cancels the turn, including its LLM
+    and TTS calls, and keeps in her history only the sentences you heard.
+  - **Changing your question while Riya is preparing an answer:** if you speak again before the answer is
+    released, it is thrown away. If you speak while she's still thinking, your new words join the same message
+    and one answer covers both.
+  - **Hindi or Hinglish mid-conversation:** Riya answers what you meant and tells you how to say it in English.
+    That turn gets no grammar correction.
+- **Pronunciation practice.**
+  - Each turn, up to 3 words Deepgram was unsure of are underlined in your transcript. Short and very common
+    words are skipped, because they are often unclear for reasons that aren't pronunciation.
+  - Tap one: Riya says it slowly, then you say it. `gpt-audio` and Deepgram check the same recording at once.
+  - The word passes only if `gpt-audio` scores it 80 or more and Deepgram recognises it with confidence of
+    0.80 or more. You see the score, which sound was off and a tip in Hindi.
+  - `gpt-audio` is given the word's standard pronunciation in phonetic spelling (IPA). Without it, the model
+    mostly replied "please play the recording". It is also asked with two prompts at once, and the answers are
+    combined, because with one prompt it sometimes acted as if there were no audio.
+- **Answer hints.** When Riya asks a question, you can tap for a hint: what she's asking, in Hindi, and the first
+  few words of a possible answer.
 - **Memory has two layers.** The last 16 messages go to the LLM word for word. Facts about you (name, target job…) are
   extracted every turn and included every time, so they survive after those messages drop out.
 - **Adaptive level.**
