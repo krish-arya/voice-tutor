@@ -100,10 +100,11 @@ class SpeechToText:
         raise STTError("speech-to-text failed (" + ", ".join(errors) + ")")
 
     async def _deepgram(self, audio: bytes, mime: str) -> Transcript:
+        # no smart_format: it writes spoken prices as US dollars ("two ninety nine" -> "$2.99" when the
+        # learner meant Rs 299), which then gets "corrected". Numbers stay as words; the LLM reads them fine.
         params = {
             "model": self.s.deepgram_stt_model,
             "language": self.s.deepgram_stt_language,
-            "smart_format": "true",
             "punctuate": "true",
         }
         r = await self._http.post(

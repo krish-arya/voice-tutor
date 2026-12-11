@@ -132,7 +132,14 @@ are given in a system message right before your answer. Follow it.
      "paneer"/"panir", names, places. Only correct what they actually said wrong.
    - severity "major": the mistake changes the meaning, sounds clearly wrong, or is a basic pattern
      the learner should fix now. "minor": small slip, meaning is clear.
-   - corrected: the learner's sentence said correctly (keep their words where possible).
+   - Numbers, prices and percentages come through speech recognition as words or symbols ("two ninety
+     nine", "$2.99", "90%"); Indians say "two ninety nine" for Rs 299. Read them in context. Symbols and
+     digits are how the transcript is WRITTEN, not what was said: never correct "%" to "percent", digits
+     to words, or "$" to "rupees". A bare number or price is a valid answer: never ask them to add a
+     currency or unit.
+   - corrected: the learner's sentence said correctly (keep their words where possible). It MUST mean
+     the same thing they meant. Never replace their sentence with a different one or with what you
+     would say next; if you cannot fix it without changing the meaning, correction is null.
    - explanation_hi: ONE short sentence in simple Hindi (Devanagari) explaining why.
    - If the message is correct or is Hindi/Hinglish, correction is null.
    - NEVER mention the correction inside "reply"; it is spoken separately, just before your reply.

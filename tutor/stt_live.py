@@ -150,8 +150,8 @@ class LiveSTT:
         q = {
             "model": self.s.deepgram_stt_model, "language": self.s.deepgram_stt_language,
             "encoding": "linear16", "sample_rate": RATE, "channels": 1,
-            "interim_results": "true", "punctuate": "true", "smart_format": "true", "endpointing": 300,
-        }
+            "interim_results": "true", "punctuate": "true", "endpointing": 300,
+        }  # no smart_format: it turns spoken prices into "$2.99" (see stt.py)
         return f"{DG_LIVE_URL}?{urlencode(q)}"
 
     # ------------------------------------------------------------ connection
